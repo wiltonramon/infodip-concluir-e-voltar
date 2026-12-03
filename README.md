@@ -3,7 +3,7 @@
 Script de usuário para agilizar a navegação e a individualização de eleitores no INFODIP.
 
 **Autor:** Ramon Machado  
-**Versão:** 2.5.3  
+**Versão:** 2.6.0  
 **Licença:** MIT
 
 ## Instalação
@@ -27,6 +27,17 @@ https://raw.githubusercontent.com/wiltonramon/infodip-concluir-e-voltar/main/inf
 ```
 
 O repositório é a fonte do código. As atualizações devem incrementar `@version`. O script não fixa URLs de atualização antigas do Greasy Fork.
+
+## Testes de regressão
+
+Execute com Node.js, sem instalar dependências:
+
+```sh
+node --check infodip-concluir-e-voltar.user.js
+node tests/regression.cjs
+```
+
+Os testes simulam o DOM e a navegação, sem acessar o INFODIP real.
 
 ## Licença
 
