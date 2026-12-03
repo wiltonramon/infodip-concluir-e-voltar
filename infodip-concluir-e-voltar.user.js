@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.5.3
+// @version      2.6.0
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -18,15 +18,22 @@
     const STATE_KEY = 'infodip.concluirVoltar.v2';
     const TIMEOUT = 20000;
     const STATE_TTL = 60000;
+    const NAVIGATION_TIMEOUT = 10000;
+    const STYLE_ID = 'infodipConclusaoStyle';
+    let leaving = false;
+    let navigationTimer;
+    let initialized = false;
     const path = location.pathname;
     const base = '/infodip/comunicacao/consulta/';
     const isList = path === base || path === base + 'index.jsp';
     const isDetails = path === base + 'detalhes.jsp';
     if ((!isList && !isDetails) || window.top !== window.self) return;
+    const buttonLabel = isList ? 'Processar' : 'Concluir & Voltar';
 
     const log = (message) => console.info('[INFODIP Concluir & Voltar]', message);
     let toastTimer;
     function toast(message, type = 'warning') {
+        if (leaving) return;
         log(message);
         let el = document.getElementById('infodipConclusaoToast');
         if (!el) {
@@ -42,22 +49,33 @@
     }
 
     function installStyle() {
+        if (document.getElementById(STYLE_ID)) return;
         const style = document.createElement('style');
+        style.id = STYLE_ID;
         style.textContent = `
             #${BUTTON_ID} {
-                padding: 8px 16px; background: #198754; color: #f0f0f0;
-                font: 500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                border: 1px solid rgba(255,255,255,.1); border-radius: 6px;
-                cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,.1);
-                letter-spacing: .5px; transition: background .2s, box-shadow .2s, transform .2s;
+                display: inline-flex; align-items: center; justify-content: center;
+                gap: 8px; box-sizing: border-box; min-height: 38px;
+                padding: 10px 16px; background: #198754; color: #fff;
+                font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                border: 1px solid #157347; border-radius: 6px;
+                cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,.12);
+                white-space: nowrap; transition: background .15s, box-shadow .15s;
             }
-            #${BUTTON_ID}:hover { background: #146c43; box-shadow: 0 4px 8px rgba(0,0,0,.2); }
-            #${BUTTON_ID}:disabled { opacity: .65; cursor: wait; }
+            #${BUTTON_ID}:hover:not(:disabled) { background: #146c43; box-shadow: 0 3px 7px rgba(0,0,0,.18); }
+            #${BUTTON_ID}:active:not(:disabled) { background: #115c39; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); }
+            #${BUTTON_ID}:disabled { background: #146c43; cursor: wait; }
             #${BUTTON_ID}:focus-visible { outline: 2px solid #166534; outline-offset: 3px; }
+            #${BUTTON_ID} svg { width: 18px; height: 18px; flex: 0 0 18px; }
+            #${BUTTON_ID} .infodip-spinner { animation: infodip-spin .8s linear infinite; }
+            @keyframes infodip-spin { to { transform: rotate(360deg); } }
+            @media (prefers-reduced-motion: reduce) {
+                #${BUTTON_ID} { transition: none; }
+                #${BUTTON_ID} .infodip-spinner { animation: none; }
+            }
             #${BUTTON_ID}.infodip-floating {
                 position: fixed; top: 50%; right: 15px; transform: translateY(-50%); z-index: 9999;
             }
-            #${BUTTON_ID}.infodip-floating:hover { transform: translateY(-50%) translateX(-2px); }
             #containerBotaoComunicacaoInfodip { text-align: center; margin: 8px 0 4px; }
             #infodipConclusaoToast {
                 position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -74,6 +92,9 @@
 
     // Uma única espera limitada, com cancelamento ao sair da página.
     function waitFor(find, timeout = TIMEOUT) {
+        if (leaving) return Promise.resolve(null);
+        const initial = find();
+        if (initial) return Promise.resolve(initial);
         return new Promise(resolve => {
             let timer;
             let observer;
@@ -106,9 +127,9 @@
     }
 
     function takeState(stage) {
-        const raw = sessionStorage.getItem(STATE_KEY);
-        sessionStorage.removeItem(STATE_KEY);
         try {
+            const raw = sessionStorage.getItem(STATE_KEY);
+            sessionStorage.removeItem(STATE_KEY);
             const state = JSON.parse(raw);
             return state?.stage === stage && state.expires > Date.now() ? state : null;
         } catch {
@@ -136,19 +157,46 @@
     }
 
     let busy = false;
+
+    function clearState() {
+        try { sessionStorage.removeItem(STATE_KEY); } catch { /* Armazenamento indisponível. */ }
+    }
+
+    function renderButton(button) {
+        const icon = busy
+            ? '<svg class="infodip-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 1-9 9"/></svg>'
+            : isList
+                ? '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'
+                : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 12 4 4L17 6M12 16l9-9"/></svg>';
+        // Apenas ícones e textos fixos definidos pelo próprio script.
+        button.innerHTML = icon + '<span>' + (busy ? 'Processando...' : buttonLabel.replace('&', '&amp;')) + '</span>';
+        button.disabled = busy;
+        button.setAttribute('aria-busy', String(busy));
+    }
+
+    function startNavigationTimeout(message) {
+        clearTimeout(navigationTimer);
+        navigationTimer = setTimeout(() => {
+            clearState();
+            setBusy(false);
+            toast(message, 'error');
+        }, NAVIGATION_TIMEOUT);
+    }
+
     function setBusy(value) {
         busy = value;
         const button = document.getElementById(BUTTON_ID);
-        if (button) button.disabled = value;
+        if (button) renderButton(button);
     }
 
-    function createButton(text, action, reference = null) {
+    function createButton(action, reference = null) {
         if (document.getElementById(BUTTON_ID)) return;
         const button = document.createElement('button');
         button.id = BUTTON_ID;
         button.type = 'button';
-        button.textContent = text;
-        button.disabled = busy;
+        button.title = buttonLabel + ' (Shift + Alt + Backspace)';
+        button.setAttribute('aria-keyshortcuts', 'Alt+Shift+Backspace');
+        renderButton(button);
         button.addEventListener('click', action);
         if (reference) {
             const container = document.createElement('div');
@@ -173,7 +221,7 @@
     }
 
     async function openNext() {
-        if (busy) return;
+        if (busy || leaving) return;
         setBusy(true);
         let navigating = false;
         try {
@@ -181,6 +229,7 @@
                 const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
                 return [...links].find(el => visible(el) && el.pathname === base + 'detalhes.jsp' && el.origin === location.origin);
             });
+            if (leaving) return;
             if (!link) {
                 toast('Nenhuma comunicação pendente localizada.', 'warning');
                 return;
@@ -188,13 +237,9 @@
             setState('individualize', link.href);
             link.click();
             navigating = true;
-            // Libera a interface caso a navegação não aconteça.
-            setTimeout(() => {
-                sessionStorage.removeItem(STATE_KEY);
-                setBusy(false);
-            }, 10000);
+            if (!leaving) startNavigationTimeout('A próxima comunicação não foi aberta. Tente novamente.');
         } catch {
-            sessionStorage.removeItem(STATE_KEY);
+            clearState();
             toast('Não foi possível abrir a próxima comunicação.', 'error');
         } finally {
             if (!navigating) setBusy(false);
@@ -202,41 +247,63 @@
     }
 
     function returnAndAdvance() {
-        if (busy) return;
+        if (busy || leaving) return;
         setBusy(true);
         try {
             setState('next');
+            startNavigationTimeout('O retorno à listagem não foi concluído. Tente novamente.');
             location.href = location.origin + base + 'index.jsp';
         } catch {
+            clearTimeout(navigationTimer);
+            clearState();
             setBusy(false);
             toast('Não foi possível retornar à listagem.', 'error');
         }
     }
 
     async function individualize() {
-        const link = await waitFor(findIndividualize);
-        if (link) {
-            link.click();
-            toast('A janela de individualização do eleitor foi aberta.', 'success');
-        } else {
-            toast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
+        setBusy(true);
+        try {
+            const link = await waitFor(findIndividualize);
+            if (leaving) return;
+            if (link) {
+                link.click();
+                toast('A janela de individualização do eleitor foi aberta.', 'success');
+            } else {
+                toast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
+            }
+        } catch {
+            toast('Não foi possível acionar a individualização do eleitor.', 'error');
+        } finally {
+            if (!leaving) setBusy(false);
         }
     }
 
     function init() {
-        if (document.getElementById(BUTTON_ID)) return;
+        if (initialized || document.getElementById(BUTTON_ID)) return;
+        initialized = true;
         installStyle();
-        // Desconsidera a chave da versão antiga.
-        sessionStorage.removeItem('voltarParaProxima');
+        window.addEventListener('pagehide', () => {
+            leaving = true;
+            clearTimeout(navigationTimer);
+            clearTimeout(toastTimer);
+            document.getElementById('infodipConclusaoToast')?.remove();
+        });
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) {
+                leaving = false;
+                setBusy(false);
+            }
+        });
         if (isList) {
-            createButton('Processar', openNext);
+            createButton(openNext);
             setupShortcut(openNext);
             if (takeState('next')) openNext();
         } else {
             setupShortcut(returnAndAdvance);
             const state = takeState('individualize');
             waitFor(findReturn).then(reference => {
-                if (reference) createButton('Concluir & Voltar', returnAndAdvance, reference);
+                if (reference && !leaving) createButton(returnAndAdvance, reference);
                 else log('Botão Retornar não localizado.');
             });
             // Somente comunicações abertas pelo fluxo do script.
