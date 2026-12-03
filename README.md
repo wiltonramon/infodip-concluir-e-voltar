@@ -1,2 +1,33 @@
-# infodip-concluir-e-voltar
+# INFODIP - Concluir & Voltar
+
 Script de usuário para agilizar a navegação e a individualização de eleitores no INFODIP.
+
+**Autor:** Ramon Machado  
+**Versão:** 2.5.3  
+**Licença:** MIT
+
+## Instalação
+
+Instale o Tampermonkey e abra o [arquivo do script](https://raw.githubusercontent.com/wiltonramon/infodip-concluir-e-voltar/main/infodip-concluir-e-voltar.user.js) para instalá-lo. Desative versões anteriores para evitar conflitos.
+
+## Funcionamento
+
+- Na caixa de entrada, o botão **Processar** abre a próxima comunicação pendente.
+- Na página de detalhes, **Concluir & Voltar** retorna à caixa de entrada e abre a próxima comunicação.
+- Atalho: `Shift + Alt + Backspace`.
+- O formulário de individualização é acionado automaticamente quando a comunicação é aberta pelo fluxo do script. Nenhum formulário é confirmado ou enviado automaticamente.
+- Avisos verdes indicam sucesso, amarelos indicam atenção e vermelhos indicam erro.
+
+## Espelhamento no Greasy Fork
+
+Use o endereço permanente da versão na branch `main` como URL de origem do script:
+
+```text
+https://raw.githubusercontent.com/wiltonramon/infodip-concluir-e-voltar/main/infodip-concluir-e-voltar.user.js
+```
+
+O repositório é a fonte do código. As atualizações devem incrementar `@version`. O script não fixa URLs de atualização antigas do Greasy Fork.
+
+## Licença
+
+[MIT](LICENSE).
