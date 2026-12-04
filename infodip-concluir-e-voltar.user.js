@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.6
+// @version      2.7.7
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -90,8 +90,15 @@
                 #${BUTTON_ID} .infodip-spinner { animation: none; }
             }
             #${BUTTON_ID}.infodip-floating {
-                position: fixed; left: min(1401px, calc(100% - 8px)); top: 204px;
+                position: fixed; left: min(calc(50% + 460px), calc(100% - 8px)); top: 204px;
                 transform: translate(-100%, -100%); z-index: 9999;
+            }
+            #infodipProcessarAnchor {
+                display: block; position: relative; width: 100%; height: 0;
+                margin: 0; padding: 0; border: 0; overflow: visible;
+            }
+            #${BUTTON_ID}.infodip-anchored {
+                position: absolute; right: 0; bottom: 1px; z-index: 9999;
             }
             #containerBotaoComunicacaoInfodip { text-align: center; margin: 8px 0 4px; }
             #infodipConclusaoToast {
@@ -326,8 +333,19 @@
             container.appendChild(button);
             (reference.closest('center') || reference).insertAdjacentElement('afterend', container);
         } else {
-            button.classList.add('infodip-floating');
-            document.body.appendChild(button);
+            // A barra de abas acompanha o zoom e a largura disponível da página.
+            const tabs = document.getElementById('tabs');
+            if (tabs) {
+                const anchor = document.createElement('div');
+                anchor.id = 'infodipProcessarAnchor';
+                button.classList.add('infodip-anchored');
+                anchor.appendChild(button);
+                tabs.insertAdjacentElement('beforebegin', anchor);
+            } else {
+                // Fallback para layouts que não possuem a barra de abas.
+                button.classList.add('infodip-floating');
+                document.body.appendChild(button);
+            }
         }
     }
 
