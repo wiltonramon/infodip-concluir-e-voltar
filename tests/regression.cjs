@@ -26,7 +26,7 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
 }
 (async()=>{
  let p=page('index.jsp',{next:true});p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);
- p=page('detalhes.jsp?id=123',{individual:true});await tick();assert.equal(p.ind.clicks,1);assert.equal(p.nodes.get("infodipConclusaoToast").dataset.type,"success");assert.equal(p.nodes.get("infodipConclusaoToast").textContent,"A janela de individualização do eleitor foi aberta.");assert(p.nodes.has('botaoComunicacaoInfodip'));p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.intervals.size,0);p.emit('pageshow',{persisted:true});
+ p=page('detalhes.jsp?id=123',{individual:true});await tick();assert.equal(p.ind.clicks,1);assert.equal(p.nodes.get("infodipConclusaoToast").dataset.type,"success");assert.equal(p.nodes.get("infodipConclusaoToast").dataset.position,"top");assert.equal(p.nodes.get("infodipConclusaoToast").textContent,"A janela de individualização do eleitor foi aberta.");assert(p.nodes.has('botaoComunicacaoInfodip'));p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.intervals.size,0);p.emit('pageshow',{persisted:true});
  p.nodes.get('botaoComunicacaoInfodip').click();assert.equal(p.loc.pathname,'/infodip/comunicacao/consulta/index.jsp');
  p=page('index.jsp',{next:true});await tick();assert.equal(p.link.clicks,1);
  p=page('detalhes.jsp?id=123',{individual:true,duplicate:true});await tick();assert.equal(p.ind.clicks,undefined);for(const f of [...p.timers.values()])f();await tick();assert(p.observers.every(o=>o.stopped));
@@ -37,15 +37,15 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  let btn=p.nodes.get('botaoComunicacaoInfodip');
  assert(btn.innerHTML.includes('Processar'));assert(btn.innerHTML.includes('<svg'));assert.equal(btn['aria-keyshortcuts'],'Alt+Shift+Backspace');
  btn.click();assert(btn.disabled);assert(btn.innerHTML.includes('Processando...'));assert.equal(btn['aria-busy'],'true');btn.click();await tick();assert.equal(p.link.clicks,1);
- for(const f of [...p.timers.values()])f();assert(!btn.disabled);assert(btn.innerHTML.includes('Processar'));assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'error');
+ for(const f of [...p.timers.values()])f();assert(!btn.disabled);assert(btn.innerHTML.includes('Processar'));assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'error');assert.equal(p.nodes.get('infodipConclusaoToast').dataset.position,'center');
  store.clear();
  p=page('index.jsp');btn=p.nodes.get('botaoComunicacaoInfodip');btn.click();p.showNext();await tick();assert.equal(p.link.clicks,1);assert(p.observers.every(o=>o.stopped));p.emit('pagehide');assert.equal(p.timers.size,0);p.emit('pageshow',{persisted:true});assert(!btn.disabled);
  store.clear();
- p=page('index.jsp',{next:true,storageError:true});btn=p.nodes.get('botaoComunicacaoInfodip');btn.click();await tick();assert(!btn.disabled);assert.equal(p.link.clicks,undefined);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'error');
+ p=page('index.jsp',{next:true,storageError:true});btn=p.nodes.get('botaoComunicacaoInfodip');btn.click();await tick();assert(!btn.disabled);assert.equal(p.link.clicks,undefined);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'error');assert.equal(p.nodes.get('infodipConclusaoToast').dataset.position,'center');
  store.clear();
  p=page('index.jsp');btn=p.nodes.get('botaoComunicacaoInfodip');btn.click();p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.timers.size,0);assert(!p.nodes.has('infodipConclusaoToast'));
  async function auto(options){store.clear();store.set('infodip.concluirVoltar.v2',JSON.stringify({stage:'individualize',target:base+'detalhes.jsp?id=123',expires:Date.now()+60000}));const x=page('detalhes.jsp?id=123',{individual:true,...options});await tick();await tick();return x}
- p=await auto({results:3});assert(p.radios[0].checked);assert(!p.radios[1].checked);assert.deepEqual(p.radios[0].events,['input','change']);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'warning');assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Revise os dados antes de confirmar'));
+ p=await auto({results:3});assert(p.radios[0].checked);assert(!p.radios[1].checked);assert.deepEqual(p.radios[0].events,['input','change']);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'warning');assert.equal(p.nodes.get('infodipConclusaoToast').dataset.position,'top');assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Revise os dados antes de confirmar'));
  p=await auto({results:2,iframe:true});assert(p.radios[0].checked);assert(!p.radios[1].checked);
  p=await auto({results:2,selected:1});assert(!p.radios[0].checked);assert(p.radios[1].checked);assert(!p.radios[0].events);
  p=await auto({results:2,disabledFirst:true});assert(p.radios.every(r=>!r.checked));
