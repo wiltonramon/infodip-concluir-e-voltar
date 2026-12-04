@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.8
+// @version      2.7.9
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -28,8 +28,11 @@
         ROTACAO_ICONE: 800           // Ciclo do indicador de carregamento.
     });
     const STYLE_ID = 'infodipConclusaoStyle';
+    const TOAST_ID = 'infodipConclusaoToast';
+    const DIALOG_ID = 'infodip_dlg';
     const ELECTOR_SELECTOR = 'input[type="radio"][tipo="eleitores"][name="selecao_eleitor"]';
     const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
+    const INDIVIDUALIZATION_CONTENT = 'iframe[src*="formulario_individualizar.jsp"], ' + ELECTOR_SELECTOR;
     let leaving = false;
     let navigationTimer;
     let individualizationController;
@@ -43,43 +46,76 @@
 
     const log = (message) => console.info('[INFODIP Concluir & Voltar]', message);
     let toastTimer;
+    let toastObserver;
     function toast(message, type = 'warning', duration = TEMPOS.AVISO_PADRAO, position = 'center') {
         if (leaving) return;
         log(message);
-        let el = document.getElementById('infodipConclusaoToast');
+        clearToastResources();
+        let el = document.getElementById(TOAST_ID);
         if (!el) {
             el = document.createElement('div');
-            el.id = 'infodipConclusaoToast';
+            el.id = TOAST_ID;
             el.setAttribute('role', 'status');
             document.body.appendChild(el);
         }
         el.dataset.type = type;
         el.dataset.position = position;
         el.textContent = message;
+        toastTimer = setTimeout(() => dismissToast(), duration);
+    }
+
+    function clearToastResources() {
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => el.remove(), duration);
+        toastTimer = undefined;
+        toastObserver?.disconnect();
+        toastObserver = undefined;
     }
 
     function dismissToast(onlyIndividualization = false) {
-        const el = document.getElementById('infodipConclusaoToast');
+        const el = document.getElementById(TOAST_ID);
         if (onlyIndividualization && el?.dataset.position !== 'top') return;
-        clearTimeout(toastTimer);
-        toastTimer = undefined;
+        clearToastResources();
         el?.remove();
     }
 
     function handleIndividualizationClose(event) {
-        const closeButton = event.target?.closest?.('#infodip_dlg button[name="close"]');
+        const closeButton = event.target?.closest?.('#' + DIALOG_ID + ' button[name="close"]');
         if (!closeButton) return;
-        const dialog = closeButton.closest('#infodip_dlg');
-        if (!dialog?.querySelector('iframe[src*="formulario_individualizar.jsp"], ' + ELECTOR_SELECTOR)) return;
+        const dialog = closeButton.closest('#' + DIALOG_ID);
+        if (!dialog?.querySelector(INDIVIDUALIZATION_CONTENT)) return;
         // Captura o clique antes de o INFODIP ocultar o modal.
         individualizationController?.abort();
         dismissToast(true);
     }
 
-    function individualizationToast(message, type = 'warning') {
-        toast(message, type, TEMPOS.AVISO_INDIVIDUALIZACAO, 'top');
+    function getOpenIndividualizationDialog() {
+        const dialog = document.getElementById(DIALOG_ID);
+        return dialog && visible(dialog) && dialog.querySelector(INDIVIDUALIZATION_CONTENT) ? dialog : null;
+    }
+
+    function individualizationToast(message) {
+        if (leaving) return;
+        toast(message, 'warning', TEMPOS.AVISO_INDIVIDUALIZACAO, 'top');
+        const dialog = getOpenIndividualizationDialog();
+        if (!dialog) return;
+
+        // Também acompanha fechamento por outros meios, não apenas pelo botão ×.
+        // O observador dura no máximo o tempo restante do próprio aviso.
+        const observer = new MutationObserver(() => {
+            if (toastObserver === observer && getOpenIndividualizationDialog() !== dialog) {
+                dismissToast(true);
+            }
+        });
+        try {
+            observer.observe(dialog, {
+                attributes: true, childList: true, subtree: true,
+                attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'src']
+            });
+            if (dialog.parentElement) observer.observe(dialog.parentElement, { childList: true });
+            toastObserver = observer;
+        } catch {
+            observer.disconnect();
+        }
     }
 
     function installStyle() {
@@ -119,21 +155,19 @@
                 position: absolute; right: 0; bottom: 1px; z-index: 9999;
             }
             #containerBotaoComunicacaoInfodip { text-align: center; margin: 8px 0 4px; }
-            #infodipConclusaoToast {
+            #${TOAST_ID} {
                 position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
                 background: #ffcc00; color: #211800; padding: 15px 30px;
                 border-radius: 6px; z-index: 2147483647; pointer-events: none;
                 font: 600 14px "Segoe UI", sans-serif; text-align: center;
                 box-shadow: 0 4px 12px rgba(0,0,0,.15);
             }
-            #infodipConclusaoToast[data-position="top"] {
+            #${TOAST_ID}[data-position="top"] {
                 top: 330px; transform: translateX(-50%);
                 box-sizing: border-box; max-width: calc(100% - 32px);
                 width: max-content;
             }
-            #infodipConclusaoToast[data-type="success"] { background: #087f3d; color: #fff; }
-            #infodipConclusaoToast[data-type="warning"] { background: #ffcc00; color: #211800; }
-            #infodipConclusaoToast[data-type="error"] { background: #c62828; color: #fff; }`;
+            #${TOAST_ID}[data-type="error"] { background: #c62828; color: #fff; }`;
         document.head.appendChild(style);
     }
 
@@ -261,18 +295,26 @@
     }
 
     async function preselectFirstElector(previouslyVisible, signal) {
+        let dialog = getOpenIndividualizationDialog();
+        const dialogClosed = () => {
+            const current = getOpenIndividualizationDialog();
+            if (dialog && current !== dialog) return true;
+            dialog ||= current;
+            return false;
+        };
         const result = await waitFor(() => {
+            if (dialogClosed()) return { closed: true };
             if (isAlreadyIndividualized()) return { alreadyIndividualized: true };
             const radios = findNewElectorGroup(previouslyVisible);
             return radios ? { radios } : null;
         }, TEMPOS.ESPERA_ELEMENTOS, true, signal);
-        if (leaving || signal.aborted) return;
+        if (leaving || signal.aborted || result?.closed || dialogClosed()) return;
         if (result?.alreadyIndividualized || isAlreadyIndividualized()) {
             log('Eleitor já individualizado. Pré-seleção cancelada.');
             return;
         }
         if (!result) {
-            individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning');
+            individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.');
             return;
         }
         const radios = findNewElectorGroup(previouslyVisible);
@@ -288,14 +330,16 @@
         }
         const first = radios[0];
         if (!first.isConnected || !visible(first) || first.matches(':disabled')) {
-            individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning');
+            individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.');
             return;
         }
         // A seleção é apenas provisória. Não aciona botões de confirmação.
         first.checked = true;
         const EventClass = first.ownerDocument.defaultView.Event;
         first.dispatchEvent(new EventClass('input', { bubbles: true }));
+        if (signal.aborted || leaving || dialogClosed() || !first.isConnected) return;
         first.dispatchEvent(new EventClass('change', { bubbles: true }));
+        if (signal.aborted || leaving || dialogClosed()) return;
         if (first.checked && first.isConnected && visible(first)) {
             individualizationToast('Janela de individualização aberta. O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar.');
         } else {
@@ -378,6 +422,11 @@
         });
     }
 
+    function isPendingCommunicationLink(link) {
+        return link.isConnected && visible(link) &&
+            link.pathname === base + 'detalhes.jsp' && link.origin === location.origin;
+    }
+
     async function openNext() {
         if (busy || leaving) return;
         setBusy(true);
@@ -385,10 +434,10 @@
         try {
             const link = await waitFor(() => {
                 const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
-                return [...links].find(el => visible(el) && el.pathname === base + 'detalhes.jsp' && el.origin === location.origin);
+                return [...links].find(isPendingCommunicationLink);
             });
             if (leaving) return;
-            if (!link) {
+            if (!link || !isPendingCommunicationLink(link)) {
                 toast('Nenhuma comunicação pendente localizada.', 'warning');
                 return;
             }
@@ -407,6 +456,7 @@
     function returnAndAdvance() {
         if (busy || leaving) return;
         individualizationController?.abort();
+        dismissToast(true);
         setBusy(true);
         try {
             setState('next');
