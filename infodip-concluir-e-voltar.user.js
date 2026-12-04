@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.4
+// @version      2.7.5
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -112,16 +112,16 @@
     }
 
     // Uma única espera limitada, com cancelamento ao sair da página.
-    function waitFor(find, timeout = TEMPOS.ESPERA_ELEMENTOS, poll = false, signal) {
-        if (leaving || signal?.aborted) return Promise.resolve(null);
+    async function waitFor(find, timeout = TEMPOS.ESPERA_ELEMENTOS, poll = false, signal) {
+        if (leaving || signal?.aborted) return null;
         const initial = find();
-        if (initial) return Promise.resolve(initial);
-        return new Promise(resolve => {
+        if (initial) return initial;
+        return new Promise((resolve, reject) => {
             let timer;
             let observer;
             let polling;
             let finished = false;
-            const finish = value => {
+            const finish = (value, error) => {
                 if (finished) return;
                 finished = true;
                 observer?.disconnect();
@@ -129,23 +129,35 @@
                 clearInterval(polling);
                 window.removeEventListener('pagehide', cancel);
                 signal?.removeEventListener('abort', cancel);
-                resolve(value);
+                if (error) reject(error);
+                else resolve(value);
             };
             const cancel = () => finish(null);
             const check = () => {
-                const value = find();
-                if (value) finish(value);
+                if (finished) return;
+                if (leaving || signal?.aborted) return cancel();
+                try {
+                    const value = find();
+                    if (value) finish(value);
+                } catch (error) {
+                    finish(null, error);
+                }
             };
-            observer = new MutationObserver(check);
-            observer.observe(document.documentElement, {
-                childList: true, subtree: true, attributes: true, characterData: true
-            });
-            timer = setTimeout(() => finish(null), timeout);
-            // O DOM de um iframe não dispara mutações no documento pai.
-            if (poll) polling = setInterval(check, TEMPOS.INTERVALO_IFRAME);
-            window.addEventListener('pagehide', cancel, { once: true });
-            signal?.addEventListener('abort', cancel, { once: true });
-            check();
+            try {
+                observer = new MutationObserver(check);
+                observer.observe(document.documentElement, {
+                    childList: true, subtree: true, attributes: true, characterData: true,
+                    attributeFilter: ['id', 'class', 'style', 'hidden', 'open', 'href', 'onclick', 'title', 'disabled', 'type', 'name', 'tipo', 'value', 'src', 'aria-hidden']
+                });
+                timer = setTimeout(() => finish(null), timeout);
+                // O DOM de um iframe não dispara mutações no documento pai.
+                if (poll) polling = setInterval(check, TEMPOS.INTERVALO_IFRAME);
+                window.addEventListener('pagehide', cancel, { once: true });
+                signal?.addEventListener('abort', cancel, { once: true });
+                if (signal?.aborted) cancel();
+            } catch (error) {
+                finish(null, error);
+            }
         });
     }
 
@@ -183,11 +195,14 @@
         return links.length === 1 ? links[0] : null;
     }
 
+    function isAlreadyIndividualized() {
+        return [...document.querySelectorAll('span.fontBlackBold')]
+            .some(span => span.textContent.trim() === 'INDIVIDUALIZAÇÃO');
+    }
+
     function findIndividualizationState() {
         // O marcador tem prioridade sobre o link, inclusive se ambos existirem.
-        const alreadyIndividualized = [...document.querySelectorAll('span.fontBlackBold')]
-            .some(span => span.textContent.trim() === 'INDIVIDUALIZAÇÃO');
-        if (alreadyIndividualized) return { alreadyIndividualized: true };
+        if (isAlreadyIndividualized()) return { alreadyIndividualized: true };
         const link = findIndividualize();
         return link ? { link } : null;
     }
@@ -212,25 +227,41 @@
         return groups;
     }
 
+    function findNewElectorGroup(previouslyVisible) {
+        const groups = electorGroups();
+        // Não mistura resultados preexistentes, nem escolhe entre grupos simultâneos.
+        if (groups.length !== 1 || groups[0].some(radio => previouslyVisible.has(radio))) return null;
+        return groups[0];
+    }
+
     async function preselectFirstElector(previouslyVisible, signal) {
-        const groups = await waitFor(() => {
-            const candidates = electorGroups().filter(group => group.some(radio => !previouslyVisible.has(radio)));
-            // Havendo mais de um grupo visível, não é seguro escolher.
-            return candidates.length === 1 ? candidates : null;
+        const result = await waitFor(() => {
+            if (isAlreadyIndividualized()) return { alreadyIndividualized: true };
+            const radios = findNewElectorGroup(previouslyVisible);
+            return radios ? { radios } : null;
         }, TEMPOS.ESPERA_ELEMENTOS, true, signal);
         if (leaving || signal.aborted) return;
-        if (!groups) {
+        if (result?.alreadyIndividualized || isAlreadyIndividualized()) {
+            log('Eleitor já individualizado. Pré-seleção cancelada.');
+            return;
+        }
+        if (!result) {
             individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning');
             return;
         }
-        const radios = groups[0];
+        const radios = findNewElectorGroup(previouslyVisible);
+        // Revalida a identidade e a ordem dos resultados antes de interagir.
+        if (!radios || radios.length !== result.radios.length || radios.some((radio, i) => radio !== result.radios[i])) {
+            individualizationToast('Os resultados foram alterados. Confira os dados e selecione manualmente.');
+            return;
+        }
         // Não substitui uma escolha manual ou uma seleção já existente.
         if (radios.some(radio => radio.checked)) {
             individualizationToast('Janela de individualização aberta. A seleção existente foi preservada. Revise os dados antes de confirmar.');
             return;
         }
         const first = radios[0];
-        if (previouslyVisible.has(first) || !first.isConnected || !visible(first) || first.matches(':disabled')) {
+        if (!first.isConnected || !visible(first) || first.matches(':disabled')) {
             individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning');
             return;
         }
@@ -239,7 +270,7 @@
         const EventClass = first.ownerDocument.defaultView.Event;
         first.dispatchEvent(new EventClass('input', { bubbles: true }));
         first.dispatchEvent(new EventClass('change', { bubbles: true }));
-        if (first.checked) {
+        if (first.checked && first.isConnected && visible(first)) {
             individualizationToast('Janela de individualização aberta. O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar.');
         } else {
             individualizationToast('Não foi possível manter a pré-seleção do primeiro eleitor. Confira os resultados.');
@@ -276,7 +307,7 @@
     function setBusy(value) {
         busy = value;
         const button = document.getElementById(BUTTON_ID);
-        if (button) renderButton(button);
+        if (button && button.disabled !== value) renderButton(button);
     }
 
     function createButton(action, reference = null) {
@@ -389,12 +420,22 @@
         }
     }
 
+    function installDetailsButton() {
+        waitFor(findReturn).then(reference => {
+            if (reference && !leaving) createButton(returnAndAdvance, reference);
+            else if (!leaving) log('Botão Retornar não localizado.');
+        }).catch(() => {
+            if (!leaving) log('Falha ao localizar o botão Retornar.');
+        });
+    }
+
     function init() {
         if (initialized || document.getElementById(BUTTON_ID)) return;
         initialized = true;
         installStyle();
         window.addEventListener('pagehide', () => {
             leaving = true;
+            individualizationController?.abort();
             clearTimeout(navigationTimer);
             clearTimeout(toastTimer);
             document.getElementById('infodipConclusaoToast')?.remove();
@@ -403,6 +444,7 @@
             if (event.persisted) {
                 leaving = false;
                 setBusy(false);
+                if (isDetails && !document.getElementById(BUTTON_ID)) installDetailsButton();
             }
         });
         if (isList) {
@@ -412,10 +454,7 @@
         } else {
             setupShortcut(returnAndAdvance);
             const state = takeState('individualize');
-            waitFor(findReturn).then(reference => {
-                if (reference && !leaving) createButton(returnAndAdvance, reference);
-                else log('Botão Retornar não localizado.');
-            });
+            installDetailsButton();
             // Somente comunicações abertas pelo fluxo do script.
             if (state && state.target === location.href) individualize();
         }
