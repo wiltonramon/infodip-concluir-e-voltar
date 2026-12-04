@@ -3,7 +3,7 @@
 Script de usuário para agilizar a navegação e a individualização de eleitores no INFODIP.
 
 **Autor:** Ramon Machado  
-**Versão:** 2.7.9  
+**Versão:** 2.7.10  
 **Licença:** MIT
 
 ## Instalação
@@ -12,7 +12,7 @@ Instale o Tampermonkey e abra o [arquivo do script](https://raw.githubuserconten
 
 ## Funcionamento
 
-- Na caixa de entrada, o botão **Processar** abre a próxima comunicação pendente.
+- Na caixa de entrada, o botão **Processar** abre a próxima comunicação pendente. Se a caixa estiver comprovadamente vazia, o aviso é exibido imediatamente.
 - Na página de detalhes, **Concluir & Voltar** retorna à caixa de entrada e abre a próxima comunicação.
 - Atalho: `Shift + Alt + Backspace`.
 - O formulário de individualização é acionado automaticamente quando a comunicação é aberta pelo fluxo do script. O primeiro resultado visível é pré-selecionado se ainda não houver uma seleção. Um aviso único de seis segundos informa a abertura e a pré-seleção e solicita a revisão dos dados. O aviso é removido ao fechar ou ocultar o modal. Os tempos podem ser ajustados na constante TEMPOS no início do script. A busca do link é silenciosa e termina imediatamente se a página indicar INDIVIDUALIZAÇÃO já realizada. Nenhum formulário é confirmado ou enviado automaticamente.
