@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.2
+// @version      2.7.3
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -16,9 +16,17 @@
 
     const BUTTON_ID = 'botaoComunicacaoInfodip';
     const STATE_KEY = 'infodip.concluirVoltar.v2';
-    const TIMEOUT = 20000;
-    const STATE_TTL = 60000;
-    const NAVIGATION_TIMEOUT = 10000;
+    // Configuração dos tempos (em milissegundos: 1000 = 1 segundo).
+    const TEMPOS = Object.freeze({
+        AVISO_PADRAO: 2500,          // Avisos gerais.
+        AVISO_INDIVIDUALIZACAO: 6000, // Aviso único de abertura e pré-seleção.
+        ESPERA_ELEMENTOS: 20000,     // Limite para localizar elementos e resultados.
+        VALIDADE_ESTADO: 60000,      // Validade do estado entre páginas.
+        LIMITE_NAVEGACAO: 10000,     // Desbloqueio em caso de falha de navegação.
+        INTERVALO_IFRAME: 250,       // Intervalo de busca em iframe.
+        TRANSICAO_BOTAO: 150,        // Transição visual do botão.
+        ROTACAO_ICONE: 800           // Ciclo do indicador de carregamento.
+    });
     const STYLE_ID = 'infodipConclusaoStyle';
     const ELECTOR_SELECTOR = 'input[type="radio"][tipo="eleitores"][name="selecao_eleitor"]';
     const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
@@ -34,7 +42,7 @@
 
     const log = (message) => console.info('[INFODIP Concluir & Voltar]', message);
     let toastTimer;
-    function toast(message, type = 'warning', duration = 2500, position = 'center') {
+    function toast(message, type = 'warning', duration = TEMPOS.AVISO_PADRAO, position = 'center') {
         if (leaving) return;
         log(message);
         let el = document.getElementById('infodipConclusaoToast');
@@ -51,8 +59,8 @@
         toastTimer = setTimeout(() => el.remove(), duration);
     }
 
-    function individualizationToast(message, type = 'warning', duration = 2500) {
-        toast(message, type, duration, 'top');
+    function individualizationToast(message, type = 'warning') {
+        toast(message, type, TEMPOS.AVISO_INDIVIDUALIZACAO, 'top');
     }
 
     function installStyle() {
@@ -67,14 +75,14 @@
                 font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 border: 1px solid #157347; border-radius: 6px;
                 cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,.12);
-                white-space: nowrap; transition: background .15s, box-shadow .15s;
+                white-space: nowrap; transition: background ${TEMPOS.TRANSICAO_BOTAO}ms, box-shadow ${TEMPOS.TRANSICAO_BOTAO}ms;
             }
             #${BUTTON_ID}:hover:not(:disabled) { background: #146c43; box-shadow: 0 3px 7px rgba(0,0,0,.18); }
             #${BUTTON_ID}:active:not(:disabled) { background: #115c39; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); }
             #${BUTTON_ID}:disabled { background: #146c43; cursor: wait; }
             #${BUTTON_ID}:focus-visible { outline: 2px solid #166534; outline-offset: 3px; }
             #${BUTTON_ID} svg { width: 18px; height: 18px; flex: 0 0 18px; }
-            #${BUTTON_ID} .infodip-spinner { animation: infodip-spin .8s linear infinite; }
+            #${BUTTON_ID} .infodip-spinner { animation: infodip-spin ${TEMPOS.ROTACAO_ICONE}ms linear infinite; }
             @keyframes infodip-spin { to { transform: rotate(360deg); } }
             @media (prefers-reduced-motion: reduce) {
                 #${BUTTON_ID} { transition: none; }
@@ -103,7 +111,7 @@
     }
 
     // Uma única espera limitada, com cancelamento ao sair da página.
-    function waitFor(find, timeout = TIMEOUT, poll = false) {
+    function waitFor(find, timeout = TEMPOS.ESPERA_ELEMENTOS, poll = false) {
         if (leaving) return Promise.resolve(null);
         const initial = find();
         if (initial) return Promise.resolve(initial);
@@ -132,14 +140,14 @@
             });
             timer = setTimeout(() => finish(null), timeout);
             // O DOM de um iframe não dispara mutações no documento pai.
-            if (poll) polling = setInterval(check, 250);
+            if (poll) polling = setInterval(check, TEMPOS.INTERVALO_IFRAME);
             window.addEventListener('pagehide', cancel, { once: true });
             check();
         });
     }
 
     function setState(stage, target = '') {
-        sessionStorage.setItem(STATE_KEY, JSON.stringify({ stage, target, expires: Date.now() + STATE_TTL }));
+        sessionStorage.setItem(STATE_KEY, JSON.stringify({ stage, target, expires: Date.now() + TEMPOS.VALIDADE_ESTADO }));
     }
 
     function takeState(stage) {
@@ -197,18 +205,21 @@
             const candidates = electorGroups().filter(group => group.some(radio => !previouslyVisible.has(radio)));
             // Havendo mais de um grupo visível, não é seguro escolher.
             return candidates.length === 1 ? candidates : null;
-        }, TIMEOUT, true);
+        }, TEMPOS.ESPERA_ELEMENTOS, true);
         if (leaving) return;
         if (!groups) {
-            individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning', 6000);
+            individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning');
             return;
         }
         const radios = groups[0];
         // Não substitui uma escolha manual ou uma seleção já existente.
-        if (radios.some(radio => radio.checked)) return;
+        if (radios.some(radio => radio.checked)) {
+            individualizationToast('Janela de individualização aberta. A seleção existente foi preservada. Revise os dados antes de confirmar.');
+            return;
+        }
         const first = radios[0];
         if (previouslyVisible.has(first) || !first.isConnected || !visible(first) || first.matches(':disabled')) {
-            individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning', 6000);
+            individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning');
             return;
         }
         // A seleção é apenas provisória. Não aciona botões de confirmação.
@@ -217,7 +228,9 @@
         first.dispatchEvent(new EventClass('input', { bubbles: true }));
         first.dispatchEvent(new EventClass('change', { bubbles: true }));
         if (first.checked) {
-            individualizationToast('O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar a individualização.', 'warning', 8000);
+            individualizationToast('Janela de individualização aberta. O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar.');
+        } else {
+            individualizationToast('Não foi possível manter a pré-seleção do primeiro eleitor. Confira os resultados.');
         }
     }
 
@@ -245,7 +258,7 @@
             clearState();
             setBusy(false);
             toast(message, 'error');
-        }, NAVIGATION_TIMEOUT);
+        }, TEMPOS.LIMITE_NAVEGACAO);
     }
 
     function setBusy(value) {
@@ -334,10 +347,9 @@
             if (link) {
                 const previouslyVisible = new Set(electorGroups().flat());
                 link.click();
-                individualizationToast('A janela de individualização do eleitor foi aberta.', 'success');
                 // Não bloqueia o botão Concluir & Voltar enquanto o modal carrega.
                 preselectFirstElector(previouslyVisible).catch(() => {
-                    individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning', 6000);
+                    individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning');
                 });
             } else {
                 individualizationToast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
