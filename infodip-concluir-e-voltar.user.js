@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.7
+// @version      2.7.8
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -58,6 +58,24 @@
         el.textContent = message;
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => el.remove(), duration);
+    }
+
+    function dismissToast(onlyIndividualization = false) {
+        const el = document.getElementById('infodipConclusaoToast');
+        if (onlyIndividualization && el?.dataset.position !== 'top') return;
+        clearTimeout(toastTimer);
+        toastTimer = undefined;
+        el?.remove();
+    }
+
+    function handleIndividualizationClose(event) {
+        const closeButton = event.target?.closest?.('#infodip_dlg button[name="close"]');
+        if (!closeButton) return;
+        const dialog = closeButton.closest('#infodip_dlg');
+        if (!dialog?.querySelector('iframe[src*="formulario_individualizar.jsp"], ' + ELECTOR_SELECTOR)) return;
+        // Captura o clique antes de o INFODIP ocultar o modal.
+        individualizationController?.abort();
+        dismissToast(true);
     }
 
     function individualizationToast(message, type = 'warning') {
@@ -456,8 +474,7 @@
             leaving = true;
             individualizationController?.abort();
             clearTimeout(navigationTimer);
-            clearTimeout(toastTimer);
-            document.getElementById('infodipConclusaoToast')?.remove();
+            dismissToast();
         });
         window.addEventListener('pageshow', event => {
             if (event.persisted) {
@@ -472,6 +489,7 @@
             if (takeState('next')) openNext();
         } else {
             setupShortcut(returnAndAdvance);
+            document.addEventListener('click', handleIndividualizationClose, true);
             const state = takeState('individualize');
             installDetailsButton();
             // Somente comunicações abertas pelo fluxo do script.
