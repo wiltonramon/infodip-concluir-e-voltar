@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.6.0
+// @version      2.7.0
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -20,6 +20,8 @@
     const STATE_TTL = 60000;
     const NAVIGATION_TIMEOUT = 10000;
     const STYLE_ID = 'infodipConclusaoStyle';
+    const ELECTOR_SELECTOR = 'input[type="radio"][tipo="eleitores"][name="selecao_eleitor"]';
+    const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
     let leaving = false;
     let navigationTimer;
     let initialized = false;
@@ -32,7 +34,7 @@
 
     const log = (message) => console.info('[INFODIP Concluir & Voltar]', message);
     let toastTimer;
-    function toast(message, type = 'warning') {
+    function toast(message, type = 'warning', duration = 2500) {
         if (leaving) return;
         log(message);
         let el = document.getElementById('infodipConclusaoToast');
@@ -45,7 +47,7 @@
         el.dataset.type = type;
         el.textContent = message;
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => el.remove(), 2500);
+        toastTimer = setTimeout(() => el.remove(), duration);
     }
 
     function installStyle() {
@@ -91,19 +93,21 @@
     }
 
     // Uma única espera limitada, com cancelamento ao sair da página.
-    function waitFor(find, timeout = TIMEOUT) {
+    function waitFor(find, timeout = TIMEOUT, poll = false) {
         if (leaving) return Promise.resolve(null);
         const initial = find();
         if (initial) return Promise.resolve(initial);
         return new Promise(resolve => {
             let timer;
             let observer;
+            let polling;
             let finished = false;
             const finish = value => {
                 if (finished) return;
                 finished = true;
                 observer?.disconnect();
                 clearTimeout(timer);
+                clearInterval(polling);
                 window.removeEventListener('pagehide', cancel);
                 resolve(value);
             };
@@ -117,6 +121,8 @@
                 childList: true, subtree: true, attributes: true, characterData: true
             });
             timer = setTimeout(() => finish(null), timeout);
+            // O DOM de um iframe não dispara mutações no documento pai.
+            if (poll) polling = setInterval(check, 250);
             window.addEventListener('pagehide', cancel, { once: true });
             check();
         });
@@ -138,7 +144,7 @@
     }
 
     function visible(el) {
-        return el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+        return el.getClientRects().length > 0 && (el.ownerDocument?.defaultView || window).getComputedStyle(el).visibility === 'visible';
     }
 
     function findReturn() {
@@ -154,6 +160,55 @@
             .filter(el => visible(el) && el.textContent.trim() === 'Individualizar' &&
                 /^javascript:\s*showDialog\s*\(/i.test(el.getAttribute('href') || ''));
         return links.length === 1 ? links[0] : null;
+    }
+
+    // O modal pode inserir o formulário na própria página ou em iframe.
+    function electorGroups() {
+        const groups = [];
+        const collect = doc => {
+            const radios = [...doc.querySelectorAll(ELECTOR_SELECTOR)].filter(visible);
+            if (radios.length) groups.push(radios);
+        };
+        collect(document);
+        for (const frame of document.querySelectorAll('iframe')) {
+            if (!visible(frame)) continue;
+            try {
+                const doc = frame.contentDocument;
+                if (!doc) continue;
+                const url = new URL(doc.URL);
+                if (url.origin === location.origin && url.pathname === INDIVIDUALIZE_PATH) collect(doc);
+            } catch { /* Iframe sem acesso ou ainda não carregado. */ }
+        }
+        return groups;
+    }
+
+    async function preselectFirstElector(previouslyVisible) {
+        const groups = await waitFor(() => {
+            const candidates = electorGroups().filter(group => group.some(radio => !previouslyVisible.has(radio)));
+            // Havendo mais de um grupo visível, não é seguro escolher.
+            return candidates.length === 1 ? candidates : null;
+        }, TIMEOUT, true);
+        if (leaving) return;
+        if (!groups) {
+            toast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning', 6000);
+            return;
+        }
+        const radios = groups[0];
+        // Não substitui uma escolha manual ou uma seleção já existente.
+        if (radios.some(radio => radio.checked)) return;
+        const first = radios[0];
+        if (previouslyVisible.has(first) || !first.isConnected || !visible(first) || first.matches(':disabled')) {
+            toast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning', 6000);
+            return;
+        }
+        // A seleção é apenas provisória. Não aciona botões de confirmação.
+        first.checked = true;
+        const EventClass = first.ownerDocument.defaultView.Event;
+        first.dispatchEvent(new EventClass('input', { bubbles: true }));
+        first.dispatchEvent(new EventClass('change', { bubbles: true }));
+        if (first.checked) {
+            toast('O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar a individualização.', 'warning', 8000);
+        }
     }
 
     let busy = false;
@@ -267,8 +322,13 @@
             const link = await waitFor(findIndividualize);
             if (leaving) return;
             if (link) {
+                const previouslyVisible = new Set(electorGroups().flat());
                 link.click();
                 toast('A janela de individualização do eleitor foi aberta.', 'success');
+                // Não bloqueia o botão Concluir & Voltar enquanto o modal carrega.
+                preselectFirstElector(previouslyVisible).catch(() => {
+                    toast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning', 6000);
+                });
             } else {
                 toast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
             }
