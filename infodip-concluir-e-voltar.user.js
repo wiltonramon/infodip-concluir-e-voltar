@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.3
+// @version      2.7.4
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -32,6 +32,7 @@
     const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
     let leaving = false;
     let navigationTimer;
+    let individualizationController;
     let initialized = false;
     const path = location.pathname;
     const base = '/infodip/comunicacao/consulta/';
@@ -111,8 +112,8 @@
     }
 
     // Uma única espera limitada, com cancelamento ao sair da página.
-    function waitFor(find, timeout = TEMPOS.ESPERA_ELEMENTOS, poll = false) {
-        if (leaving) return Promise.resolve(null);
+    function waitFor(find, timeout = TEMPOS.ESPERA_ELEMENTOS, poll = false, signal) {
+        if (leaving || signal?.aborted) return Promise.resolve(null);
         const initial = find();
         if (initial) return Promise.resolve(initial);
         return new Promise(resolve => {
@@ -127,6 +128,7 @@
                 clearTimeout(timer);
                 clearInterval(polling);
                 window.removeEventListener('pagehide', cancel);
+                signal?.removeEventListener('abort', cancel);
                 resolve(value);
             };
             const cancel = () => finish(null);
@@ -142,6 +144,7 @@
             // O DOM de um iframe não dispara mutações no documento pai.
             if (poll) polling = setInterval(check, TEMPOS.INTERVALO_IFRAME);
             window.addEventListener('pagehide', cancel, { once: true });
+            signal?.addEventListener('abort', cancel, { once: true });
             check();
         });
     }
@@ -180,6 +183,15 @@
         return links.length === 1 ? links[0] : null;
     }
 
+    function findIndividualizationState() {
+        // O marcador tem prioridade sobre o link, inclusive se ambos existirem.
+        const alreadyIndividualized = [...document.querySelectorAll('span.fontBlackBold')]
+            .some(span => span.textContent.trim() === 'INDIVIDUALIZAÇÃO');
+        if (alreadyIndividualized) return { alreadyIndividualized: true };
+        const link = findIndividualize();
+        return link ? { link } : null;
+    }
+
     // O modal pode inserir o formulário na própria página ou em iframe.
     function electorGroups() {
         const groups = [];
@@ -200,13 +212,13 @@
         return groups;
     }
 
-    async function preselectFirstElector(previouslyVisible) {
+    async function preselectFirstElector(previouslyVisible, signal) {
         const groups = await waitFor(() => {
             const candidates = electorGroups().filter(group => group.some(radio => !previouslyVisible.has(radio)));
             // Havendo mais de um grupo visível, não é seguro escolher.
             return candidates.length === 1 ? candidates : null;
-        }, TEMPOS.ESPERA_ELEMENTOS, true);
-        if (leaving) return;
+        }, TEMPOS.ESPERA_ELEMENTOS, true, signal);
+        if (leaving || signal.aborted) return;
         if (!groups) {
             individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning');
             return;
@@ -326,6 +338,7 @@
 
     function returnAndAdvance() {
         if (busy || leaving) return;
+        individualizationController?.abort();
         setBusy(true);
         try {
             setState('next');
@@ -340,24 +353,39 @@
     }
 
     async function individualize() {
-        setBusy(true);
+        const controller = new AbortController();
+        individualizationController = controller;
+        const { signal } = controller;
+        log('Procurando o link Individualizar.');
         try {
-            const link = await waitFor(findIndividualize);
-            if (leaving) return;
-            if (link) {
-                const previouslyVisible = new Set(electorGroups().flat());
-                link.click();
-                // Não bloqueia o botão Concluir & Voltar enquanto o modal carrega.
-                preselectFirstElector(previouslyVisible).catch(() => {
-                    individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning');
-                });
-            } else {
-                individualizationToast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
+            const result = await waitFor(findIndividualizationState, TEMPOS.ESPERA_ELEMENTOS, false, signal);
+            if (leaving || signal.aborted) return;
+            if (!result) {
+                log('Link Individualizar não localizado ou ambíguo. Busca encerrada.');
+                return;
+            }
+            // Verifica novamente antes do clique, caso o DOM tenha mudado.
+            const current = findIndividualizationState();
+            if (result.alreadyIndividualized || current?.alreadyIndividualized) {
+                log('Eleitor já individualizado. Busca encerrada.');
+                return;
+            }
+            if (!current?.link) {
+                log('Link Individualizar deixou de estar disponível. Busca encerrada.');
+                return;
+            }
+            const previouslyVisible = new Set(electorGroups().flat());
+            current.link.click();
+            log('Link Individualizar acionado.');
+            try {
+                await preselectFirstElector(previouslyVisible, signal);
+            } catch {
+                if (!leaving && !signal.aborted) individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.');
             }
         } catch {
-            individualizationToast('Não foi possível acionar a individualização do eleitor.', 'error');
+            if (!leaving && !signal.aborted) log('Falha ao localizar ou acionar a individualização.');
         } finally {
-            if (!leaving) setBusy(false);
+            if (individualizationController === controller) individualizationController = undefined;
         }
     }
 
