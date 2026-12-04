@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.0
+// @version      2.7.1
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -34,7 +34,7 @@
 
     const log = (message) => console.info('[INFODIP Concluir & Voltar]', message);
     let toastTimer;
-    function toast(message, type = 'warning', duration = 2500) {
+    function toast(message, type = 'warning', duration = 2500, position = 'center') {
         if (leaving) return;
         log(message);
         let el = document.getElementById('infodipConclusaoToast');
@@ -45,9 +45,14 @@
             document.body.appendChild(el);
         }
         el.dataset.type = type;
+        el.dataset.position = position;
         el.textContent = message;
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => el.remove(), duration);
+    }
+
+    function individualizationToast(message, type = 'warning', duration = 2500) {
+        toast(message, type, duration, 'top');
     }
 
     function installStyle() {
@@ -85,6 +90,11 @@
                 border-radius: 6px; z-index: 2147483647; pointer-events: none;
                 font: 600 14px "Segoe UI", sans-serif; text-align: center;
                 box-shadow: 0 4px 12px rgba(0,0,0,.15);
+            }
+            #infodipConclusaoToast[data-position="top"] {
+                top: 24px; transform: translateX(-50%);
+                box-sizing: border-box; max-width: calc(100% - 32px);
+                width: max-content;
             }
             #infodipConclusaoToast[data-type="success"] { background: #087f3d; color: #fff; }
             #infodipConclusaoToast[data-type="warning"] { background: #ffcc00; color: #211800; }
@@ -190,7 +200,7 @@
         }, TIMEOUT, true);
         if (leaving) return;
         if (!groups) {
-            toast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning', 6000);
+            individualizationToast('Nenhum resultado disponível para pré-seleção. Confira a individualização.', 'warning', 6000);
             return;
         }
         const radios = groups[0];
@@ -198,7 +208,7 @@
         if (radios.some(radio => radio.checked)) return;
         const first = radios[0];
         if (previouslyVisible.has(first) || !first.isConnected || !visible(first) || first.matches(':disabled')) {
-            toast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning', 6000);
+            individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.', 'warning', 6000);
             return;
         }
         // A seleção é apenas provisória. Não aciona botões de confirmação.
@@ -207,7 +217,7 @@
         first.dispatchEvent(new EventClass('input', { bubbles: true }));
         first.dispatchEvent(new EventClass('change', { bubbles: true }));
         if (first.checked) {
-            toast('O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar a individualização.', 'warning', 8000);
+            individualizationToast('O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar a individualização.', 'warning', 8000);
         }
     }
 
@@ -324,16 +334,16 @@
             if (link) {
                 const previouslyVisible = new Set(electorGroups().flat());
                 link.click();
-                toast('A janela de individualização do eleitor foi aberta.', 'success');
+                individualizationToast('A janela de individualização do eleitor foi aberta.', 'success');
                 // Não bloqueia o botão Concluir & Voltar enquanto o modal carrega.
                 preselectFirstElector(previouslyVisible).catch(() => {
-                    toast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning', 6000);
+                    individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.', 'warning', 6000);
                 });
             } else {
-                toast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
+                individualizationToast('Link Individualizar não localizado ou ambíguo. Confira a comunicação.', 'warning');
             }
         } catch {
-            toast('Não foi possível acionar a individualização do eleitor.', 'error');
+            individualizationToast('Não foi possível acionar a individualização do eleitor.', 'error');
         } finally {
             if (!leaving) setBusy(false);
         }
