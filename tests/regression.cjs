@@ -21,12 +21,14 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  doc.defaultView=window;
  const nested={URL:'https://infodip.tse.jus.br/infodip/comunicacao/formulario_individualizar.jsp',defaultView:window,querySelectorAll:()=>radios};
  const frame=make({contentDocument:nested});
+ const dialog=make({querySelector:()=>opened?frame:null});
+ const closeButton=make({closest:s=>s==='#infodip_dlg'?dialog:null});
  radios.forEach(r=>r.ownerDocument=iframe?nested:doc);
  ind.click=function(){this.clicks=(this.clicks||0)+1;opened=true};
  
  const ctx={document:doc,window,location:loc,sessionStorage:{setItem:(k,v)=>{if(storageError)throw Error("storage");store.set(k,v)},getItem:k=>{if(storageError)throw Error("storage");return store.get(k)||null},removeItem:k=>{if(storageError)throw Error("storage");store.delete(k)}},console:{info(...args){logs.push(args.join(" "))}},URL,AbortController,getComputedStyle:()=>({visibility:'visible'}),MutationObserver:class{constructor(f){this.f=f;observers.push(this)}observe(){}disconnect(){this.stopped=true}},setTimeout:(f,ms)=>{timers.set(++seq,f);durations.set(seq,ms);return seq},clearTimeout:id=>{timers.delete(id);durations.delete(id)},setInterval:f=>{intervals.set(++seq,f);return seq},clearInterval:id=>intervals.delete(id)};
  vm.runInNewContext(source,ctx);
- return {nodes,handlers,observers,timers,intervals,durations,logs,radios,oldRadio,link,ind,loc,emit(k,event={}){for(const f of [...(windowHandlers.get(k)||[])])f(event)},failSearch(){failSearch=true;for(const o of observers)if(!o.stopped)o.f()},showReturn(){ret=true;for(const o of observers)if(!o.stopped)o.f()},showAlready(){already=true;for(const o of observers)if(!o.stopped)o.f()},showIndividual(){individual=true;for(const o of observers)if(!o.stopped)o.f()},showNext(){next=true;for(const o of observers)if(!o.stopped)o.f()}};
+ return {nodes,handlers,observers,timers,intervals,durations,logs,radios,oldRadio,link,ind,loc,closeModal(){handlers.click?.({target:{closest:s=>s==='#infodip_dlg button[name="close"]'?closeButton:null}});opened=false;},emit(k,event={}){for(const f of [...(windowHandlers.get(k)||[])])f(event)},failSearch(){failSearch=true;for(const o of observers)if(!o.stopped)o.f()},showReturn(){ret=true;for(const o of observers)if(!o.stopped)o.f()},showAlready(){already=true;for(const o of observers)if(!o.stopped)o.f()},showIndividual(){individual=true;for(const o of observers)if(!o.stopped)o.f()},showNext(){next=true;for(const o of observers)if(!o.stopped)o.f()}};
 }
 (async()=>{
  let p=page('index.jsp',{next:true});assert(p.nodes.has('infodipProcessarAnchor'));const fallback=page('index.jsp',{hasTabs:false});assert(fallback.nodes.has('botaoComunicacaoInfodip'));assert(!fallback.nodes.has('infodipProcessarAnchor'));p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);
@@ -64,6 +66,10 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  p=await auto({results:2,preexisting:true});assert(p.radios.every(r=>!r.checked));assert(!p.oldRadio.checked);p.emit('pagehide');await tick();
  p=await auto({results:0});p.showAlready();await tick();assert(p.logs.some(l=>l.includes('Pré-seleção cancelada')));assert(!p.nodes.has('infodipConclusaoToast'));assert.equal(p.intervals.size,0);
  store.clear();p=page('detalhes.jsp?id=123',{ret:false});p.emit('pagehide');await tick();p.emit('pageshow',{persisted:true});p.showReturn();await tick();assert(p.nodes.has('botaoComunicacaoInfodip'));
+ p=await auto({results:2});assert(p.nodes.has('infodipConclusaoToast'));p.closeModal();assert(!p.nodes.has('infodipConclusaoToast'));assert.equal(p.timers.size,0);
+ p=await auto({results:0});assert(p.intervals.size>0);p.closeModal();await tick();assert.equal(p.intervals.size,0);assert.equal(p.timers.size,0);assert(!p.nodes.has('infodipConclusaoToast'));
+ p=await auto({results:2});p.handlers.click({target:{closest:()=>null}});assert(p.nodes.has('infodipConclusaoToast'));p.emit('pagehide');
+ console.log('PASS: fechamento do modal remove aviso e cancela espera; cliques alheios não interferem.');
  console.log('PASS: falhas assíncronas, grupos ambíguos, resultados preexistentes, marcador após abertura e restauração do botão.');
  console.log('PASS: busca silenciosa, marcador prévio e tardio, prioridade do marcador, timeout e cancelamento no retorno.');
  console.log('PASS: pré-seleção do primeiro, iframe, preservação da escolha prévia, primeiro desabilitado, ausência de resultado e consulta manual.');
