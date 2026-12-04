@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.1
+// @version      2.7.2
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -92,7 +92,7 @@
                 box-shadow: 0 4px 12px rgba(0,0,0,.15);
             }
             #infodipConclusaoToast[data-position="top"] {
-                top: 24px; transform: translateX(-50%);
+                top: 330px; transform: translateX(-50%);
                 box-sizing: border-box; max-width: calc(100% - 32px);
                 width: max-content;
             }
