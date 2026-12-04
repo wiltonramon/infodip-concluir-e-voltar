@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.9
+// @version      2.7.10
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -427,18 +427,38 @@
             link.pathname === base + 'detalhes.jsp' && link.origin === location.origin;
     }
 
+    function findInboxState() {
+        const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
+        const link = [...links].find(isPendingCommunicationLink);
+        if (link) return { link };
+
+        // No INFODIP, a tabela vazia de dados é acompanhada por uma tabela
+        // com esta mensagem. A ausência de links, sozinha, não indica fim da carga.
+        const empty = [...document.querySelectorAll('#caixa_entrada_dados table')]
+            .some(table => visible(table) && table.textContent.trim() === 'Nenhuma comunicação encontrada.');
+        return empty ? { empty: true } : null;
+    }
+
     async function openNext() {
         if (busy || leaving) return;
-        setBusy(true);
         let navigating = false;
         try {
-            const link = await waitFor(() => {
-                const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
-                return [...links].find(isPendingCommunicationLink);
-            });
+            const initial = findInboxState();
+            if (initial?.empty) {
+                toast('Nenhuma comunicação pendente localizada.');
+                return;
+            }
+            setBusy(true);
+            const result = await (initial || waitFor(findInboxState));
             if (leaving) return;
+            // Revalida o estado vazio antes do aviso, caso a listagem tenha mudado.
+            if (result?.empty && findInboxState()?.empty) {
+                toast('Nenhuma comunicação pendente localizada.');
+                return;
+            }
+            const link = result?.link;
             if (!link || !isPendingCommunicationLink(link)) {
-                toast('Nenhuma comunicação pendente localizada.', 'warning');
+                toast('Não foi possível localizar uma comunicação pendente. Confira a caixa de entrada.', 'warning');
                 return;
             }
             setState('individualize', link.href);
