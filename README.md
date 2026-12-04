@@ -3,7 +3,7 @@
 Script de usuário para agilizar a navegação e a individualização de eleitores no INFODIP.
 
 **Autor:** Ramon Machado  
-**Versão:** 2.7.4  
+**Versão:** 2.7.5  
 **Licença:** MIT
 
 ## Instalação
