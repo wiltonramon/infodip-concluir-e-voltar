@@ -4,7 +4,7 @@ const base='https://infodip.tse.jus.br/infodip/comunicacao/consulta/';
 const store=new Map();
 const tick=()=>new Promise(r=>setImmediate(r));
 function page(name,{next=false,individual=false,duplicate=false,ret=true,storageError=false,results=0,selected=-1,disabledFirst=false,iframe=false}={}){
- const nodes=new Map(), handlers={}, observers=[], timers=new Map(), windowHandlers=new Map(), intervals=new Map(); let seq=0;
+ const nodes=new Map(), handlers={}, observers=[], timers=new Map(), windowHandlers=new Map(), intervals=new Map(), durations=new Map(); let seq=0;
  const make=(props={})=>Object.assign({style:{},dataset:{},classList:{add(){}},getClientRects:()=>[{}],getAttribute(k){return this[k]},addEventListener(k,f){this[k]=f},setAttribute(k,v){this[k]=v},appendChild(e){if(e.id)nodes.set(e.id,e)},closest(){return null},insertAdjacentElement(_,e){if(e.id)nodes.set(e.id,e)},remove(){nodes.delete(this.id)},click(){this.clicks=(this.clicks||0)+1}},props);
  const link=make({href:base+'detalhes.jsp?id=123',pathname:'/infodip/comunicacao/consulta/detalhes.jsp',origin:'https://infodip.tse.jus.br'});
  const ind=make({href:"javascript:showDialog('Individualização de Eleitor', '/infodip/comunicacao/formulario_individualizar.jsp?id=123&hash=abc', 950, 600)",textContent:'Individualizar'});
@@ -20,13 +20,13 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  radios.forEach(r=>r.ownerDocument=iframe?nested:doc);
  ind.click=function(){this.clicks=(this.clicks||0)+1;opened=true};
  
- const ctx={document:doc,window,location:loc,sessionStorage:{setItem:(k,v)=>{if(storageError)throw Error("storage");store.set(k,v)},getItem:k=>{if(storageError)throw Error("storage");return store.get(k)||null},removeItem:k=>{if(storageError)throw Error("storage");store.delete(k)}},console:{info(){}},URL,getComputedStyle:()=>({visibility:'visible'}),MutationObserver:class{constructor(f){this.f=f;observers.push(this)}observe(){}disconnect(){this.stopped=true}},setTimeout:f=>{timers.set(++seq,f);return seq},clearTimeout:id=>timers.delete(id),setInterval:f=>{intervals.set(++seq,f);return seq},clearInterval:id=>intervals.delete(id)};
+ const ctx={document:doc,window,location:loc,sessionStorage:{setItem:(k,v)=>{if(storageError)throw Error("storage");store.set(k,v)},getItem:k=>{if(storageError)throw Error("storage");return store.get(k)||null},removeItem:k=>{if(storageError)throw Error("storage");store.delete(k)}},console:{info(){}},URL,getComputedStyle:()=>({visibility:'visible'}),MutationObserver:class{constructor(f){this.f=f;observers.push(this)}observe(){}disconnect(){this.stopped=true}},setTimeout:(f,ms)=>{timers.set(++seq,f);durations.set(seq,ms);return seq},clearTimeout:id=>{timers.delete(id);durations.delete(id)},setInterval:f=>{intervals.set(++seq,f);return seq},clearInterval:id=>intervals.delete(id)};
  vm.runInNewContext(source,ctx);
- return {nodes,handlers,observers,timers,intervals,radios,link,ind,loc,emit(k,event={}){for(const f of [...(windowHandlers.get(k)||[])])f(event)},showNext(){next=true;for(const o of observers)if(!o.stopped)o.f()}};
+ return {nodes,handlers,observers,timers,intervals,durations,radios,link,ind,loc,emit(k,event={}){for(const f of [...(windowHandlers.get(k)||[])])f(event)},showNext(){next=true;for(const o of observers)if(!o.stopped)o.f()}};
 }
 (async()=>{
  let p=page('index.jsp',{next:true});p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);
- p=page('detalhes.jsp?id=123',{individual:true});await tick();assert.equal(p.ind.clicks,1);assert.equal(p.nodes.get("infodipConclusaoToast").dataset.type,"success");assert.equal(p.nodes.get("infodipConclusaoToast").dataset.position,"top");assert.equal(p.nodes.get("infodipConclusaoToast").textContent,"A janela de individualização do eleitor foi aberta.");assert(p.nodes.has('botaoComunicacaoInfodip'));p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.intervals.size,0);p.emit('pageshow',{persisted:true});
+ p=page('detalhes.jsp?id=123',{individual:true});await tick();assert.equal(p.ind.clicks,1);assert(!p.nodes.has("infodipConclusaoToast"));assert(p.nodes.has('botaoComunicacaoInfodip'));p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.intervals.size,0);p.emit('pageshow',{persisted:true});
  p.nodes.get('botaoComunicacaoInfodip').click();assert.equal(p.loc.pathname,'/infodip/comunicacao/consulta/index.jsp');
  p=page('index.jsp',{next:true});await tick();assert.equal(p.link.clicks,1);
  p=page('detalhes.jsp?id=123',{individual:true,duplicate:true});await tick();assert.equal(p.ind.clicks,undefined);for(const f of [...p.timers.values()])f();await tick();assert(p.observers.every(o=>o.stopped));
@@ -45,11 +45,11 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  store.clear();
  p=page('index.jsp');btn=p.nodes.get('botaoComunicacaoInfodip');btn.click();p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.timers.size,0);assert(!p.nodes.has('infodipConclusaoToast'));
  async function auto(options){store.clear();store.set('infodip.concluirVoltar.v2',JSON.stringify({stage:'individualize',target:base+'detalhes.jsp?id=123',expires:Date.now()+60000}));const x=page('detalhes.jsp?id=123',{individual:true,...options});await tick();await tick();return x}
- p=await auto({results:3});assert(p.radios[0].checked);assert(!p.radios[1].checked);assert.deepEqual(p.radios[0].events,['input','change']);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'warning');assert.equal(p.nodes.get('infodipConclusaoToast').dataset.position,'top');assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Revise os dados antes de confirmar'));
+ p=await auto({results:3});assert(p.radios[0].checked);assert(!p.radios[1].checked);assert.deepEqual(p.radios[0].events,['input','change']);assert.equal(p.nodes.get('infodipConclusaoToast').dataset.type,'warning');assert.equal(p.nodes.get('infodipConclusaoToast').dataset.position,'top');assert.equal(p.nodes.get('infodipConclusaoToast').textContent,'Janela de individualização aberta. O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar.');assert.deepEqual([...p.durations.values()],[6000]);
  p=await auto({results:2,iframe:true});assert(p.radios[0].checked);assert(!p.radios[1].checked);
- p=await auto({results:2,selected:1});assert(!p.radios[0].checked);assert(p.radios[1].checked);assert(!p.radios[0].events);
+ p=await auto({results:2,selected:1});assert(!p.radios[0].checked);assert(p.radios[1].checked);assert(!p.radios[0].events);assert(p.nodes.get('infodipConclusaoToast').textContent.includes('seleção existente foi preservada'));assert.deepEqual([...p.durations.values()],[6000]);
  p=await auto({results:2,disabledFirst:true});assert(p.radios.every(r=>!r.checked));
- p=await auto({results:0});for(const f of [...p.timers.values()])f();await tick();assert.equal(p.intervals.size,0);assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Nenhum resultado'));
+ p=await auto({results:0});for(const f of [...p.timers.values()])f();await tick();assert.equal(p.intervals.size,0);assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Nenhum resultado'));assert([...p.durations.values()].includes(6000));
  store.clear();p=page('detalhes.jsp?id=123',{individual:true,results:2});await tick();assert(p.radios.every(r=>!r.checked));
  console.log('PASS: pré-seleção do primeiro, iframe, preservação da escolha prévia, primeiro desabilitado, ausência de resultado e consulta manual.');
  console.log('PASS: ícones, atalho acessível, carregamento, clique duplicado, falha de navegação, DOM tardio, pagehide, BFCache e armazenamento indisponível.');
