@@ -1,13 +1,14 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(require('path').join(__dirname,'../infodip-concluir-e-voltar.user.js'),'utf8');
-assert(source.includes('left: min(1401px, calc(100% - 8px)); top: 204px;'));
-assert(source.includes('transform: translate(-100%, -100%); z-index: 9999;'));
+assert(source.includes('position: absolute; right: 0; bottom: 1px;'));
+assert(source.includes('left: min(calc(50% + 460px), calc(100% - 8px));'));
 const base='https://infodip.tse.jus.br/infodip/comunicacao/consulta/';
 const store=new Map();
 const tick=()=>new Promise(r=>setImmediate(r));
-function page(name,{next=false,individual=false,duplicate=false,ret=true,storageError=false,results=0,selected=-1,disabledFirst=false,iframe=false,already=false,multipleGroups=false,preexisting=false}={}){
+function page(name,{next=false,individual=false,duplicate=false,ret=true,storageError=false,results=0,selected=-1,disabledFirst=false,iframe=false,already=false,multipleGroups=false,preexisting=false,hasTabs=true}={}){
  const nodes=new Map(), handlers={}, observers=[], timers=new Map(), windowHandlers=new Map(), intervals=new Map(), durations=new Map(), logs=[]; let seq=0;
  const make=(props={})=>Object.assign({style:{},dataset:{},classList:{add(){}},getClientRects:()=>[{}],getAttribute(k){return this[k]},addEventListener(k,f){this[k]=f},setAttribute(k,v){this[k]=v},appendChild(e){if(e.id)nodes.set(e.id,e)},closest(){return null},insertAdjacentElement(_,e){if(e.id)nodes.set(e.id,e)},remove(){nodes.delete(this.id)},click(){this.clicks=(this.clicks||0)+1}},props);
+ if(hasTabs&&(!name||name==='index.jsp'))nodes.set('tabs',make({id:'tabs',insertAdjacentElement(position,e){assert.equal(position,'beforebegin');nodes.set(e.id,e)}}));
  const link=make({href:base+'detalhes.jsp?id=123',pathname:'/infodip/comunicacao/consulta/detalhes.jsp',origin:'https://infodip.tse.jus.br'});
  const ind=make({href:"javascript:showDialog('Individualização de Eleitor', '/infodip/comunicacao/formulario_individualizar.jsp?id=123&hash=abc', 950, 600)",textContent:'Individualizar'});
  const back=make({value:'Retornar'});
@@ -28,7 +29,7 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  return {nodes,handlers,observers,timers,intervals,durations,logs,radios,oldRadio,link,ind,loc,emit(k,event={}){for(const f of [...(windowHandlers.get(k)||[])])f(event)},failSearch(){failSearch=true;for(const o of observers)if(!o.stopped)o.f()},showReturn(){ret=true;for(const o of observers)if(!o.stopped)o.f()},showAlready(){already=true;for(const o of observers)if(!o.stopped)o.f()},showIndividual(){individual=true;for(const o of observers)if(!o.stopped)o.f()},showNext(){next=true;for(const o of observers)if(!o.stopped)o.f()}};
 }
 (async()=>{
- let p=page('index.jsp',{next:true});p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);
+ let p=page('index.jsp',{next:true});assert(p.nodes.has('infodipProcessarAnchor'));const fallback=page('index.jsp',{hasTabs:false});assert(fallback.nodes.has('botaoComunicacaoInfodip'));assert(!fallback.nodes.has('infodipProcessarAnchor'));p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);
  p=page('detalhes.jsp?id=123',{individual:true});await tick();assert.equal(p.ind.clicks,1);assert(!p.nodes.has("infodipConclusaoToast"));assert(p.nodes.has('botaoComunicacaoInfodip'));p.emit('pagehide');await tick();assert(p.observers.every(o=>o.stopped));assert.equal(p.intervals.size,0);p.emit('pageshow',{persisted:true});
  p.nodes.get('botaoComunicacaoInfodip').click();assert.equal(p.loc.pathname,'/infodip/comunicacao/consulta/index.jsp');
  p=page('index.jsp',{next:true});await tick();assert.equal(p.link.clicks,1);
