@@ -1,5 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(require('path').join(__dirname,'../infodip-concluir-e-voltar.user.js'),'utf8');
+assert(source.includes('left: min(1401px, calc(100% - 8px)); top: 204px;'));
+assert(source.includes('transform: translate(-100%, -100%); z-index: 9999;'));
 const base='https://infodip.tse.jus.br/infodip/comunicacao/consulta/';
 const store=new Map();
 const tick=()=>new Promise(r=>setImmediate(r));
