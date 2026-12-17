@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.7.10
+// @version      2.8.0
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -267,6 +267,86 @@
         return link ? { link } : null;
     }
 
+    function individualizationDocument(frame) {
+        try {
+            const doc = frame.contentDocument;
+            if (!doc) return null;
+            const url = new URL(doc.URL);
+            return url.origin === location.origin && url.pathname === INDIVIDUALIZE_PATH ? doc : null;
+        } catch { return null; }
+    }
+
+    function installConfirmationShortcut(frame) {
+        if (!frame.matches?.('#infodip_dlg iframe')) return;
+        const doc = individualizationDocument(frame);
+        if (!doc || doc.documentElement.dataset.infodipConfirm) return;
+        doc.documentElement.dataset.infodipConfirm = 'true';
+        const id = 'infodipConfirmarIndividualizacao';
+        const selector = 'input[type="button"][name="btn_confirmar"][value="Confirmar Individualização" i]';
+        const currentButton = () => {
+            const buttons = doc.querySelectorAll(selector);
+            return buttons.length === 1 ? buttons[0] : null;
+        };
+        const style = doc.createElement('style');
+        style.textContent = `
+            .infodip-confirm-row {
+                display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+                width: 100%; box-sizing: border-box;
+            }
+            #${id} {
+                margin-left: auto; padding: 7px 12px; background: #198754; color: white;
+                border: 1px solid #157347; border-radius: 6px; cursor: pointer;
+                font: 600 14px/1.2 "Segoe UI", sans-serif; text-transform: none;
+            }
+            #${id}:hover { background: #146c43; }
+            #${id}:disabled { opacity: .55; cursor: default; }
+        `;
+        doc.head.append(style);
+
+        function sync() {
+            const original = currentButton();
+            let shortcut = doc.getElementById(id);
+            if (!shortcut) {
+                if (!original) return;
+                const title = [...doc.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,div,p,td,span,b,strong,font,label')]
+                    .find(el => /^Cadastro\s+Eleitoral$/i.test(el.textContent.trim()));
+                if (!title) return;
+                let row = title;
+                if (title.matches('td,span,b,strong,font,label')) {
+                    row = doc.createElement('div');
+                    if (title.matches('td')) {
+                        row.append(...title.childNodes);
+                        title.append(row);
+                    } else {
+                        title.before(row);
+                        row.append(title);
+                    }
+                }
+                row.classList.add('infodip-confirm-row');
+                shortcut = doc.createElement('button');
+                shortcut.id = id;
+                shortcut.type = 'button';
+                shortcut.textContent = 'Confirmar individualização';
+                shortcut.addEventListener('click', event => {
+                    event.stopPropagation();
+                    const button = currentButton();
+                    if (event.detail > 1 || !visible(frame) || individualizationDocument(frame) !== doc ||
+                        !button || !visible(button) || button.matches(':disabled')) return;
+                    button.click();
+                });
+                row.append(shortcut);
+            }
+            const disabled = !original || original.matches(':disabled') || !visible(original);
+            if (shortcut.disabled !== disabled) shortcut.disabled = disabled;
+        }
+        // A pesquisa pode substituir os resultados e o botão sem recarregar o iframe.
+        new MutationObserver(sync).observe(doc.body, {
+            childList: true, subtree: true, attributes: true,
+            attributeFilter: ['disabled', 'hidden', 'style', 'class']
+        });
+        sync();
+    }
+
     // O modal pode inserir o formulário na própria página ou em iframe.
     function electorGroups() {
         const groups = [];
@@ -277,12 +357,8 @@
         collect(document);
         for (const frame of document.querySelectorAll('iframe')) {
             if (!visible(frame)) continue;
-            try {
-                const doc = frame.contentDocument;
-                if (!doc) continue;
-                const url = new URL(doc.URL);
-                if (url.origin === location.origin && url.pathname === INDIVIDUALIZE_PATH) collect(doc);
-            } catch { /* Iframe sem acesso ou ainda não carregado. */ }
+            const doc = individualizationDocument(frame);
+            if (doc) collect(doc);
         }
         return groups;
     }
@@ -560,6 +636,8 @@
         } else {
             setupShortcut(returnAndAdvance);
             document.addEventListener('click', handleIndividualizationClose, true);
+            document.addEventListener('load', event => installConfirmationShortcut(event.target), true);
+            for (const frame of document.querySelectorAll('iframe')) installConfirmationShortcut(frame);
             const state = takeState('individualize');
             installDetailsButton();
             // Somente comunicações abertas pelo fluxo do script.
