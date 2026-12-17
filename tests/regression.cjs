@@ -80,6 +80,33 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  store.clear();p=page('index.jsp',{next:true,empty:true});p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(p.link.clicks,1);assert(!p.nodes.has('infodipConclusaoToast'));
  store.clear();p=page('index.jsp',{empty:true,emptyHidden:true});p.nodes.get('botaoComunicacaoInfodip').click();assert(p.nodes.get('botaoComunicacaoInfodip').disabled);assert(!p.nodes.has('infodipConclusaoToast'));p.showNext();await tick();assert.equal(p.link.clicks,1);
  store.clear();store.set('infodip.concluirVoltar.v2',JSON.stringify({stage:'next',expires:Date.now()+60000}));p=page('index.jsp',{empty:true});assert(!p.nodes.get('botaoComunicacaoInfodip').disabled);assert(p.nodes.get('infodipConclusaoToast').textContent.includes('Nenhuma comunicação pendente'));assert.deepEqual([...p.durations.values()],[2500]);
+ // Formulário de individualização carregado manualmente em iframe.
+ store.clear();
+ p=page('detalhes.jsp?id=123');
+ const title={textContent:'Cadastro Eleitoral',matches:()=>false,classList:{add(c){assert.equal(c,'infodip-confirm-row')}},append(el){this.child=el}};
+ const native=()=>({getClientRects:()=>[{}],matches(){return !!this.disabled},click(){this.calls=(this.calls||0)+1}});
+ let original=native();
+ const modalDoc={
+  URL:'https://infodip.tse.jus.br/infodip/comunicacao/formulario_individualizar.jsp',
+  documentElement:{dataset:{}},body:{},head:{append(){}},
+  createElement:()=>({disabled:false,addEventListener(k,f){this[k]=f}}),
+  getElementById:id=>title.child?.id===id?title.child:null,
+  querySelectorAll:s=>s.startsWith('input')?(original?[original]:[]):[title]
+ };
+ const target={matches:()=>true,contentDocument:modalDoc,getClientRects:()=>[{}]};
+ p.handlers.load({target});
+ const shortcut=title.child, sync=p.observers.at(-1).f;
+ assert.equal(shortcut.type,'button');
+ assert.equal(shortcut.textContent,'Confirmar individualização');
+ p.handlers.load({target});sync();assert.strictEqual(title.child,shortcut);
+ assert(!original.calls);
+ const confirmClick=(detail=1)=>shortcut.click({detail,stopPropagation(){}});
+ confirmClick();confirmClick(2);assert.equal(original.calls,1);
+ original.disabled=true;sync();assert(shortcut.disabled);confirmClick();assert.equal(original.calls,1);
+ original=null;sync();assert(shortcut.disabled);
+ original=native();sync();assert(!shortcut.disabled);confirmClick();assert.equal(original.calls,1);
+ target.contentDocument=null;confirmClick();assert.equal(original.calls,1);
+ console.log('PASS: atalho manual, clique duplo, botão desabilitado, removido ou substituído e iframe desconectado.');
  console.log('PASS: caixa vazia imediata, carregamento tardio, prioridade do link, indicador oculto e retorno automático.');
  console.log('PASS: modal ocultado ou removido, expiração do aviso, retorno e link desconectado.');
  console.log('PASS: fechamento do modal remove aviso e cancela espera; cliques alheios não interferem.');
