@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.8.0
+// @version      2.9.0
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -16,9 +16,13 @@
 
     const BUTTON_ID = 'botaoComunicacaoInfodip';
     const STATE_KEY = 'infodip.concluirVoltar.v2';
+    const SKIP_ENABLED_KEY = 'infodip.pularNaoIndividualizadas'; // Preferência permanente (localStorage).
+    const SKIPPED_KEY = 'infodip.comunicacoesPuladas';           // Lista desta aba (sessionStorage).
+    const SKIP_TOGGLE_ID = 'infodipPularNaoIndividualizadas';
     // Configuração dos tempos (em milissegundos: 1000 = 1 segundo).
     const TEMPOS = Object.freeze({
         AVISO_PADRAO: 2500,          // Avisos gerais.
+        AVISO_FIM_DA_LISTA: 6000,    // Aviso de que todas as pendentes já foram puladas.
         AVISO_INDIVIDUALIZACAO: 6000, // Aviso único de abertura e pré-seleção.
         ESPERA_ELEMENTOS: 20000,     // Limite para localizar elementos e resultados.
         VALIDADE_ESTADO: 60000,      // Validade do estado entre páginas.
@@ -31,12 +35,14 @@
     const TOAST_ID = 'infodipConclusaoToast';
     const DIALOG_ID = 'infodip_dlg';
     const ELECTOR_SELECTOR = 'input[type="radio"][tipo="eleitores"][name="selecao_eleitor"]';
+    const INDIVIDUALIZE_LINK_SELECTOR = 'a.postlink[title="Individualizar eleitor"][href*="formulario_individualizar.jsp"]';
     const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
     const INDIVIDUALIZATION_CONTENT = 'iframe[src*="formulario_individualizar.jsp"], ' + ELECTOR_SELECTOR;
     let leaving = false;
     let navigationTimer;
     let individualizationController;
-    let initialized = false;
+    let busy = false;
+    let skipEnabled = true;
     const path = location.pathname;
     const base = '/infodip/comunicacao/consulta/';
     const isList = path === base || path === base + 'index.jsp';
@@ -143,7 +149,16 @@
                 #${BUTTON_ID} { transition: none; }
                 #${BUTTON_ID} .infodip-spinner { animation: none; }
             }
-            #${BUTTON_ID}.infodip-floating {
+            .infodip-acoes { display: inline-flex; align-items: center; gap: 10px; }
+            /* Nos detalhes, empilhado: a coluna da direita é estreita e não pode ser alargada. */
+            #containerBotaoComunicacaoInfodip .infodip-acoes { flex-direction: column; gap: 6px; }
+            #containerBotaoComunicacaoInfodip .infodip-pular { font-size: 12px; }
+            .infodip-pular {
+                display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+                font: 400 13px/1.2 "Segoe UI", sans-serif; color: #212529; white-space: nowrap;
+            }
+            .infodip-pular input { margin: 0; accent-color: #198754; cursor: pointer; }
+            .infodip-acoes.infodip-floating {
                 position: fixed; left: min(calc(50% + 460px), calc(100% - 8px)); top: 204px;
                 transform: translate(-100%, -100%); z-index: 9999;
             }
@@ -151,7 +166,7 @@
                 display: block; position: relative; width: 100%; height: 0;
                 margin: 0; padding: 0; border: 0; overflow: visible;
             }
-            #${BUTTON_ID}.infodip-anchored {
+            .infodip-acoes.infodip-anchored {
                 position: absolute; right: 0; bottom: 1px; z-index: 9999;
             }
             #containerBotaoComunicacaoInfodip { text-align: center; margin: 8px 0 4px; }
@@ -195,7 +210,6 @@
             const cancel = () => finish(null);
             const check = () => {
                 if (finished) return;
-                if (leaving || signal?.aborted) return cancel();
                 try {
                     const value = find();
                     if (value) finish(value);
@@ -214,7 +228,6 @@
                 if (poll) polling = setInterval(check, TEMPOS.INTERVALO_IFRAME);
                 window.addEventListener('pagehide', cancel, { once: true });
                 signal?.addEventListener('abort', cancel, { once: true });
-                if (signal?.aborted) cancel();
             } catch (error) {
                 finish(null, error);
             }
@@ -223,6 +236,10 @@
 
     function setState(stage, target = '') {
         sessionStorage.setItem(STATE_KEY, JSON.stringify({ stage, target, expires: Date.now() + TEMPOS.VALIDADE_ESTADO }));
+    }
+
+    function clearState() {
+        try { sessionStorage.removeItem(STATE_KEY); } catch { /* Armazenamento indisponível. */ }
     }
 
     function takeState(stage) {
@@ -234,6 +251,67 @@
         } catch {
             return null;
         }
+    }
+
+    function loadSkipPreference() {
+        try { skipEnabled = localStorage.getItem(SKIP_ENABLED_KEY) !== 'nao'; } catch { /* Mantém o valor atual. */ }
+    }
+
+    function communicationId(address) {
+        try { return new URL(address, location.href).searchParams.get('idc'); } catch { return null; }
+    }
+
+    const currentCommunicationId = isDetails ? communicationId(location.href) : null;
+
+    function getSkipped() {
+        try {
+            const ids = JSON.parse(sessionStorage.getItem(SKIPPED_KEY));
+            return new Set(Array.isArray(ids) ? ids : []);
+        } catch { return new Set(); }
+    }
+
+    function saveSkipped(ids) {
+        try {
+            if (ids.size) sessionStorage.setItem(SKIPPED_KEY, JSON.stringify([...ids]));
+            else sessionStorage.removeItem(SKIPPED_KEY);
+        } catch { /* Armazenamento indisponível: a função apenas não pula. */ }
+        syncSkipToggle();
+    }
+
+    // Ao sair dos detalhes por qualquer meio, registra se ficou sem individualização.
+    function recordSkipped() {
+        if (!currentCommunicationId || !skipEnabled) return;
+        const ids = getSkipped();
+        if (isAlreadyIndividualized()) ids.delete(currentCommunicationId);
+        else ids.add(currentCommunicationId);
+        saveSkipped(ids);
+    }
+
+    function syncSkipToggle() {
+        const input = document.getElementById(SKIP_TOGGLE_ID);
+        if (!input) return;
+        const count = getSkipped().size;
+        input.checked = skipEnabled;
+        input.infodipLabel.textContent = 'Pular não individualizadas' + (skipEnabled && count ? ' (' + count + ')' : '');
+    }
+
+    function createSkipToggle() {
+        const label = document.createElement('label');
+        label.className = 'infodip-pular';
+        label.title = 'Ligado: comunicações das quais você saiu sem individualizar não são reabertas nesta aba. Desligar limpa a lista.';
+        const input = document.createElement('input');
+        input.id = SKIP_TOGGLE_ID;
+        input.type = 'checkbox';
+        input.infodipLabel = document.createElement('span');
+        input.addEventListener('change', () => {
+            skipEnabled = input.checked;
+            try { localStorage.setItem(SKIP_ENABLED_KEY, skipEnabled ? 'sim' : 'nao'); } catch { /* Vale só nesta página. */ }
+            if (skipEnabled) syncSkipToggle();
+            else saveSkipped(new Set());
+        });
+        label.appendChild(input);
+        label.appendChild(input.infodipLabel);
+        return label;
     }
 
     function visible(el) {
@@ -249,7 +327,7 @@
     }
 
     function findIndividualize() {
-        const links = [...document.querySelectorAll('a.postlink[title="Individualizar eleitor"][href*="formulario_individualizar.jsp"]')]
+        const links = [...document.querySelectorAll(INDIVIDUALIZE_LINK_SELECTOR)]
             .filter(el => visible(el) && el.textContent.trim() === 'Individualizar' &&
                 /^javascript:\s*showDialog\s*\(/i.test(el.getAttribute('href') || ''));
         return links.length === 1 ? links[0] : null;
@@ -405,7 +483,7 @@
             return;
         }
         const first = radios[0];
-        if (!first.isConnected || !visible(first) || first.matches(':disabled')) {
+        if (first.matches(':disabled')) {
             individualizationToast('Não foi possível pré-selecionar o primeiro eleitor. Confira os resultados.');
             return;
         }
@@ -417,16 +495,11 @@
         first.dispatchEvent(new EventClass('change', { bubbles: true }));
         if (signal.aborted || leaving || dialogClosed()) return;
         if (first.checked && first.isConnected && visible(first)) {
-            individualizationToast('Janela de individualização aberta. O primeiro eleitor foi pré-selecionado. Revise os dados antes de confirmar.');
+            // O INFODIP ordena os resultados por semelhança com a comunicação.
+            individualizationToast('O eleitor mais semelhante foi pré-selecionado. Confira os dados antes de confirmar.');
         } else {
             individualizationToast('Não foi possível manter a pré-seleção do primeiro eleitor. Confira os resultados.');
         }
-    }
-
-    let busy = false;
-
-    function clearState() {
-        try { sessionStorage.removeItem(STATE_KEY); } catch { /* Armazenamento indisponível. */ }
     }
 
     function renderButton(button) {
@@ -464,11 +537,15 @@
         button.title = buttonLabel + ' (Shift + Alt + Backspace)';
         button.setAttribute('aria-keyshortcuts', 'Alt+Shift+Backspace');
         renderButton(button);
-        button.addEventListener('click', action);
+        button.addEventListener('click', () => action());
+        const group = document.createElement('div');
+        group.className = 'infodip-acoes';
+        const toggle = createSkipToggle();
+        for (const item of reference ? [button, toggle] : [toggle, button]) group.appendChild(item);
         if (reference) {
             const container = document.createElement('div');
             container.id = 'containerBotaoComunicacaoInfodip';
-            container.appendChild(button);
+            container.appendChild(group);
             (reference.closest('center') || reference).insertAdjacentElement('afterend', container);
         } else {
             // A barra de abas acompanha o zoom e a largura disponível da página.
@@ -476,15 +553,16 @@
             if (tabs) {
                 const anchor = document.createElement('div');
                 anchor.id = 'infodipProcessarAnchor';
-                button.classList.add('infodip-anchored');
-                anchor.appendChild(button);
+                group.classList.add('infodip-anchored');
+                anchor.appendChild(group);
                 tabs.insertAdjacentElement('beforebegin', anchor);
             } else {
                 // Fallback para layouts que não possuem a barra de abas.
-                button.classList.add('infodip-floating');
-                document.body.appendChild(button);
+                group.classList.add('infodip-floating');
+                document.body.appendChild(group);
             }
         }
+        syncSkipToggle();
     }
 
     function setupShortcut(action) {
@@ -505,8 +583,8 @@
 
     function findInboxState() {
         const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
-        const link = [...links].find(isPendingCommunicationLink);
-        if (link) return { link };
+        const pending = [...links].filter(isPendingCommunicationLink);
+        if (pending.length) return { links: pending };
 
         // No INFODIP, a tabela vazia de dados é acompanhada por uma tabela
         // com esta mensagem. A ausência de links, sozinha, não indica fim da carga.
@@ -515,13 +593,27 @@
         return empty ? { empty: true } : null;
     }
 
-    async function openNext() {
+    // Primeira pendente ainda não pulada. Sem opção, recomeça a lista ou, no avanço automático, para.
+    function chooseNext(links, automatic) {
+        if (!skipEnabled) return { link: links[0] };
+        const skipped = getSkipped();
+        const link = links.find(el => !skipped.has(communicationId(el.href)));
+        if (link || !links.length) return { link };
+        saveSkipped(new Set());
+        return automatic ? { finished: true } : { link: links[0] };
+    }
+
+    function notifyEmptyInbox() {
+        toast('Nenhuma comunicação pendente localizada.');
+    }
+
+    async function openNext(automatic = false) {
         if (busy || leaving) return;
         let navigating = false;
         try {
             const initial = findInboxState();
             if (initial?.empty) {
-                toast('Nenhuma comunicação pendente localizada.');
+                notifyEmptyInbox();
                 return;
             }
             setBusy(true);
@@ -529,12 +621,16 @@
             if (leaving) return;
             // Revalida o estado vazio antes do aviso, caso a listagem tenha mudado.
             if (result?.empty && findInboxState()?.empty) {
-                toast('Nenhuma comunicação pendente localizada.');
+                notifyEmptyInbox();
                 return;
             }
-            const link = result?.link;
-            if (!link || !isPendingCommunicationLink(link)) {
-                toast('Não foi possível localizar uma comunicação pendente. Confira a caixa de entrada.', 'warning');
+            const { link, finished } = chooseNext((result?.links || []).filter(isPendingCommunicationLink), automatic);
+            if (finished) {
+                toast('As comunicações restantes nesta lista foram puladas sem individualização. Clique em Processar para revê-las.', 'warning', TEMPOS.AVISO_FIM_DA_LISTA);
+                return;
+            }
+            if (!link) {
+                toast('Não foi possível localizar uma comunicação pendente. Confira a caixa de entrada.');
                 return;
             }
             setState('individualize', link.href);
@@ -566,41 +662,69 @@
         }
     }
 
-    async function individualize() {
+    // Mantém uma única operação de individualização por vez, cancelável ao fechar ou sair.
+    async function runIndividualization(task) {
+        individualizationController?.abort();
         const controller = new AbortController();
         individualizationController = controller;
         const { signal } = controller;
-        log('Procurando o link Individualizar.');
         try {
-            const result = await waitFor(findIndividualizationState, TEMPOS.ESPERA_ELEMENTOS, false, signal);
-            if (leaving || signal.aborted) return;
-            if (!result) {
-                log('Link Individualizar não localizado ou ambíguo. Busca encerrada.');
-                return;
-            }
-            // Verifica novamente antes do clique, caso o DOM tenha mudado.
-            const current = findIndividualizationState();
-            if (result.alreadyIndividualized || current?.alreadyIndividualized) {
-                log('Eleitor já individualizado. Busca encerrada.');
-                return;
-            }
-            if (!current?.link) {
-                log('Link Individualizar deixou de estar disponível. Busca encerrada.');
-                return;
-            }
-            const previouslyVisible = new Set(electorGroups().flat());
-            current.link.click();
-            log('Link Individualizar acionado.');
-            try {
-                await preselectFirstElector(previouslyVisible, signal);
-            } catch {
-                if (!leaving && !signal.aborted) individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.');
-            }
+            await task(signal);
         } catch {
             if (!leaving && !signal.aborted) log('Falha ao localizar ou acionar a individualização.');
         } finally {
             if (individualizationController === controller) individualizationController = undefined;
         }
+    }
+
+    // Registra os resultados já visíveis antes da abertura do modal e pré-seleciona os novos.
+    async function preselectAfterOpening(signal, openDialog) {
+        const previouslyVisible = new Set(electorGroups().flat());
+        openDialog?.();
+        try {
+            await preselectFirstElector(previouslyVisible, signal);
+        } catch {
+            if (!leaving && !signal.aborted) individualizationToast('Não foi possível pré-selecionar o eleitor. Confira os resultados.');
+        }
+    }
+
+    // Fluxo automático: localiza o link, abre o modal e pré-seleciona.
+    async function individualize(signal) {
+        log('Procurando o link Individualizar.');
+        const found = await waitFor(findIndividualizationState, TEMPOS.ESPERA_ELEMENTOS, false, signal);
+        if (leaving || signal.aborted) return;
+        if (!found) {
+            log('Link Individualizar não localizado ou ambíguo. Busca encerrada.');
+            return;
+        }
+        // Verifica novamente antes do clique, caso o DOM tenha mudado.
+        const current = findIndividualizationState();
+        if (found.alreadyIndividualized || current?.alreadyIndividualized) {
+            log('Eleitor já individualizado. Busca encerrada.');
+            return;
+        }
+        if (!current) {
+            log('Link Individualizar deixou de estar disponível. Busca encerrada.');
+            return;
+        }
+        await preselectAfterOpening(signal, () => {
+            current.link.click();
+            log('Link Individualizar acionado.');
+        });
+    }
+
+    // Clique do usuário no link: o INFODIP abre o modal e o script só pré-seleciona.
+    function handleManualIndividualize(event) {
+        // O clique do fluxo automático não é confiável (isTrusted) e já tem sua própria espera.
+        if (!event.isTrusted || busy || leaving) return;
+        if (!event.target?.closest?.(INDIVIDUALIZE_LINK_SELECTOR) || getOpenIndividualizationDialog()) return;
+        log('Individualizar acionado manualmente.');
+        runIndividualization(signal => preselectAfterOpening(signal));
+    }
+
+    function handleDetailsClick(event) {
+        handleIndividualizationClose(event);
+        handleManualIndividualize(event);
     }
 
     function installDetailsButton() {
@@ -613,10 +737,12 @@
     }
 
     function init() {
-        if (initialized || document.getElementById(BUTTON_ID)) return;
-        initialized = true;
+        // Evita duplicidade quando outra versão do script já está ativa.
+        if (document.getElementById(BUTTON_ID)) return;
+        loadSkipPreference();
         installStyle();
         window.addEventListener('pagehide', () => {
+            if (isDetails) recordSkipped();
             leaving = true;
             individualizationController?.abort();
             clearTimeout(navigationTimer);
@@ -626,22 +752,24 @@
             if (event.persisted) {
                 leaving = false;
                 setBusy(false);
+                loadSkipPreference();
+                syncSkipToggle();
                 if (isDetails && !document.getElementById(BUTTON_ID)) installDetailsButton();
             }
         });
         if (isList) {
             createButton(openNext);
-            setupShortcut(openNext);
-            if (takeState('next')) openNext();
+            setupShortcut(() => openNext());
+            if (takeState('next')) openNext(true);
         } else {
             setupShortcut(returnAndAdvance);
-            document.addEventListener('click', handleIndividualizationClose, true);
+            document.addEventListener('click', handleDetailsClick, true);
             document.addEventListener('load', event => installConfirmationShortcut(event.target), true);
             for (const frame of document.querySelectorAll('iframe')) installConfirmationShortcut(frame);
             const state = takeState('individualize');
             installDetailsButton();
             // Somente comunicações abertas pelo fluxo do script.
-            if (state && state.target === location.href) individualize();
+            if (state && state.target === location.href) runIndividualization(individualize);
         }
     }
 
