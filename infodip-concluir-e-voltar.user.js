@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.9.0
+// @version      2.10.0
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
@@ -581,7 +581,14 @@
             link.pathname === base + 'detalhes.jsp' && link.origin === location.origin;
     }
 
+    // O INFODIP marca o link da aba ativa com a classe "on" já no clique, antes de carregar a tabela.
+    function isOtherTabActive() {
+        const active = document.querySelector('#tabs_comunicacao a.on');
+        return !!active && !active.querySelector('#aba_caixa_entrada');
+    }
+
     function findInboxState() {
+        if (isOtherTabActive()) return { otherTab: true };
         const links = document.querySelectorAll('#caixa_entrada_tb_dados a[href*="detalhes.jsp"]');
         const pending = [...links].filter(isPendingCommunicationLink);
         if (pending.length) return { links: pending };
@@ -603,6 +610,10 @@
         return automatic ? { finished: true } : { link: links[0] };
     }
 
+    function notifyOtherTab() {
+        toast('Vá para a aba Caixa de Entrada para processar as comunicações.');
+    }
+
     function notifyEmptyInbox() {
         toast('Nenhuma comunicação pendente localizada.');
     }
@@ -612,6 +623,10 @@
         let navigating = false;
         try {
             const initial = findInboxState();
+            if (initial?.otherTab) {
+                notifyOtherTab();
+                return;
+            }
             if (initial?.empty) {
                 notifyEmptyInbox();
                 return;
@@ -619,6 +634,11 @@
             setBusy(true);
             const result = await (initial || waitFor(findInboxState));
             if (leaving) return;
+            // A aba pode ter sido trocada durante o carregamento.
+            if (result?.otherTab || isOtherTabActive()) {
+                notifyOtherTab();
+                return;
+            }
             // Revalida o estado vazio antes do aviso, caso a listagem tenha mudado.
             if (result?.empty && findInboxState()?.empty) {
                 notifyEmptyInbox();
