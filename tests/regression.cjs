@@ -5,10 +5,11 @@ assert(source.includes('left: min(calc(50% + 460px), calc(100% - 8px));'));
 const base='https://infodip.tse.jus.br/infodip/comunicacao/consulta/';
 const store=new Map(), local=new Map();
 const tick=()=>new Promise(r=>setImmediate(r));
-function page(name,{next=false,individual=false,duplicate=false,ret=true,storageError=false,results=0,selected=-1,disabledFirst=false,iframe=false,already=false,multipleGroups=false,preexisting=false,hasTabs=true,empty=false,emptyHidden=false,links=null,tab=null}={}){
+function page(name,{next=false,individual=false,duplicate=false,ret=true,storageError=false,results=0,selected=-1,disabledFirst=false,iframe=false,already=false,multipleGroups=false,preexisting=false,hasTabs=true,empty=false,emptyHidden=false,links=null,tab=null,area=false}={}){
  const nodes=new Map(), handlers={}, observers=[], timers=new Map(), windowHandlers=new Map(), intervals=new Map(), durations=new Map(), logs=[]; let seq=0;
  const make=(props={})=>Object.assign({style:{},dataset:{},classList:{add(){}},getClientRects:()=>[{}],getAttribute(k){return this[k]},addEventListener(k,f){this[k]=f},setAttribute(k,v){this[k]=v},appendChild(e){if(e.id)nodes.set(e.id,e)},closest(){return null},insertAdjacentElement(_,e){if(e.id)nodes.set(e.id,e)},remove(){nodes.delete(this.id)},click(){this.clicks=(this.clicks||0)+1}},props);
  if(hasTabs&&(!name||name==='index.jsp'))nodes.set('tabs',make({id:'tabs',insertAdjacentElement(position,e){assert.equal(position,'beforebegin');nodes.set(e.id,e)}}));
+ if(area)nodes.set('tabs_detalhes_area',make({id:'tabs_detalhes_area'}));
  const link=make({isConnected:true,href:base+'detalhes.jsp?id=123',pathname:'/infodip/comunicacao/consulta/detalhes.jsp',origin:'https://infodip.tse.jus.br'});
  const ind=make({href:"javascript:showDialog('Individualização de Eleitor', '/infodip/comunicacao/formulario_individualizar.jsp?id=123&hash=abc', 950, 600)",textContent:'Individualizar'});
  const back=make({value:'Retornar'});
@@ -103,19 +104,31 @@ function page(name,{next=false,individual=false,duplicate=false,ret=true,storage
  const SK='infodip.comunicacoesPuladas',TG='infodipPularNaoIndividualizadas';
  const mk=id=>({isConnected:true,href:base+'detalhes.jsp?idc='+id+'&hash=x',pathname:'/infodip/comunicacao/consulta/detalhes.jsp',origin:'https://infodip.tse.jus.br',getClientRects:()=>[{}],click(){this.clicks=(this.clicks||0)+1}});
  const next=()=>store.set('infodip.concluirVoltar.v2',JSON.stringify({stage:'next',expires:Date.now()+60000}));
- const leave=async(id,o={})=>{const x=page('detalhes.jsp?idc='+id+'&hash=x',o);await tick();x.nodes.get('botaoComunicacaoInfodip').click();x.emit('pagehide')};
+ const leave=async(id,o={})=>{const x=page('detalhes.jsp?idc='+id+'&hash=x',{individual:true,...o});await tick();x.nodes.get('botaoComunicacaoInfodip').click();x.emit('pagehide')};
  store.clear();await leave(1);assert.equal(store.get(SK),'["1"]');
  let L=[mk(1),mk(2)];p=page('index.jsp',{links:L});await tick();assert(!L[0].clicks);assert.equal(L[1].clicks,1);assert(p.nodes.get(TG).checked);assert.equal(p.nodes.get(TG).infodipLabel.textContent,'Pular não individualizadas (1)');
  await leave(2);L=[mk(1),mk(2)];p=page('index.jsp',{links:L});await tick();assert(!L[0].clicks&&!L[1].clicks);assert(p.nodes.get('infodipConclusaoToast').textContent.includes('foram puladas'));assert(!p.nodes.get('botaoComunicacaoInfodip').disabled);assert(!store.has(SK));
  p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(L[0].clicks,1);
  store.clear();store.set(SK,'["1"]');L=[mk(1)];p=page('index.jsp',{links:L});p.nodes.get('botaoComunicacaoInfodip').click();await tick();assert.equal(L[0].clicks,1);
  store.clear();store.set(SK,'["1"]');await leave(1,{already:true});assert(!store.has(SK));
- store.clear();p=page('detalhes.jsp?idc=7&hash=x');await tick();p.emit('pagehide');assert.equal(store.get(SK),'["7"]');
+ store.clear();p=page('detalhes.jsp?idc=7&hash=x',{individual:true});await tick();p.emit('pagehide');assert.equal(store.get(SK),'["7"]');
  let tg=p.nodes.get(TG);tg.checked=false;tg.change();assert(!store.has(SK));assert.equal(local.get('infodip.pularNaoIndividualizadas'),'nao');
  store.clear();await leave(1);assert(!store.has(SK));L=[mk(1),mk(2)];p=page('index.jsp',{links:L});await tick();assert.equal(L[0].clicks,1);assert(!p.nodes.get(TG).checked);
  tg=p.nodes.get(TG);tg.checked=true;tg.change();assert.equal(local.get('infodip.pularNaoIndividualizadas'),'sim');
  store.clear();store.set(SK,'{ruim');next();L=[mk(1)];page('index.jsp',{links:L});await tick();assert.equal(L[0].clicks,1);
  local.clear();store.clear();
+ // Sem o link Individualizar (em diligência): não conta como pulada; antes de carregar, nada muda.
+ await leave(5,{individual:false});assert(!store.has(SK));
+ store.set(SK,'["5"]');await leave(5,{individual:false});assert(!store.has(SK));
+ store.set(SK,'["5"]');p=page('detalhes.jsp?idc=5&hash=x',{ret:false});await tick();p.emit('pagehide');assert.equal(store.get(SK),'["5"]');store.clear();
+ // Troca entre as abas Detalhes e Movimentação: o botão volta uma única vez, e o conteúdo tardio também é atendido.
+ p=page('detalhes.jsp?idc=8&hash=x',{area:true});await tick();const AB='botaoComunicacaoInfodip',redraw=()=>{for(const o of p.observers)if(!o.stopped)o.f()};
+ const first=p.nodes.get(AB);assert(first);redraw();await tick();assert.strictEqual(p.nodes.get(AB),first);
+ for(let i=0;i<3;i++){p.nodes.delete(AB);redraw();redraw();await tick();assert(p.nodes.has(AB));}
+ assert.equal(p.observers.filter(o=>!o.stopped).length,1);assert.equal(p.timers.size,0);
+ p.emit('pagehide');p.nodes.delete(AB);redraw();await tick();assert(!p.nodes.has(AB));
+ p=page('detalhes.jsp?idc=8&hash=x',{area:true,ret:false});await tick();for(const f of [...p.timers.values()])f();await tick();assert(!p.nodes.has(AB));p.showReturn();await tick();assert(p.nodes.has(AB));store.clear();
+ console.log('PASS: comunicação sem Individualizar, conteúdo não carregado, troca de abas nos detalhes e conteúdo tardio.');
  console.log('PASS: pular não individualizadas, fim da lista, recomeço, saída por outros meios, preferência salva e dados inválidos.');
  // Formulário de individualização carregado manualmente em iframe.
  store.clear();

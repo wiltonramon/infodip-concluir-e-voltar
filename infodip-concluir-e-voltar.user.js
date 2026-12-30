@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         INFODIP - Concluir & Voltar
 // @namespace    https://tse.jus.br/
-// @version      2.10.0
+// @version      2.10.1
 // @description  Abre a próxima comunicação e o formulário de individualização após ação do usuário.
 // @author       Ramon Machado
 // @match        https://infodip.tse.jus.br/infodip/comunicacao/consulta/*
 // @grant        none
+// @noframes
 // @license      MIT
 // @homepageURL  https://github.com/wiltonramon/infodip-concluir-e-voltar
 // @supportURL   https://github.com/wiltonramon/infodip-concluir-e-voltar/issues
@@ -37,10 +38,15 @@
     const ELECTOR_SELECTOR = 'input[type="radio"][tipo="eleitores"][name="selecao_eleitor"]';
     const INDIVIDUALIZE_LINK_SELECTOR = 'a.postlink[title="Individualizar eleitor"][href*="formulario_individualizar.jsp"]';
     const INDIVIDUALIZE_PATH = '/infodip/comunicacao/formulario_individualizar.jsp';
+    const DETAILS_AREA_ID = 'tabs_detalhes_area';
+    // Controles de texto ou lista. Caixas de seleção e botões não recebem digitação.
+    const EDITABLE_SELECTOR = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="image"]), ' +
+        'textarea, select, [contenteditable]:not([contenteditable="false"])';
     const INDIVIDUALIZATION_CONTENT = 'iframe[src*="formulario_individualizar.jsp"], ' + ELECTOR_SELECTOR;
     let leaving = false;
     let navigationTimer;
     let individualizationController;
+    let detailsButtonController;
     let busy = false;
     let skipEnabled = true;
     const path = location.pathname;
@@ -282,8 +288,10 @@
     function recordSkipped() {
         if (!currentCommunicationId || !skipEnabled) return;
         const ids = getSkipped();
-        if (isAlreadyIndividualized()) ids.delete(currentCommunicationId);
-        else ids.add(currentCommunicationId);
+        // Sem o link Individualizar (em diligência, arquivada etc.), não há individualização pendente.
+        if (!isAlreadyIndividualized() && findIndividualize()) ids.add(currentCommunicationId);
+        else if (findReturn()) ids.delete(currentCommunicationId);
+        else return; // O conteúdo ainda não carregou: situação desconhecida.
         saveSkipped(ids);
     }
 
@@ -570,7 +578,7 @@
             if (event.key !== 'Backspace' || !event.shiftKey || !event.altKey ||
                 event.ctrlKey || event.metaKey || event.repeat || event.isComposing || event.defaultPrevented) return;
             // Não interfere na edição de campos de texto.
-            if (event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+            if (event.target?.closest?.(EDITABLE_SELECTOR)) return;
             event.preventDefault();
             action();
         });
@@ -748,12 +756,25 @@
     }
 
     function installDetailsButton() {
-        waitFor(findReturn).then(reference => {
-            if (reference && !leaving) createButton(returnAndAdvance, reference);
-            else if (!leaving) log('Botão Retornar não localizado.');
+        detailsButtonController?.abort();
+        detailsButtonController = new AbortController();
+        const { signal } = detailsButtonController;
+        waitFor(findReturn, TEMPOS.ESPERA_ELEMENTOS, false, signal).then(reference => {
+            if (leaving || signal.aborted) return;
+            if (reference) createButton(returnAndAdvance, reference);
+            else log('Botão Retornar não localizado.');
         }).catch(() => {
-            if (!leaving) log('Falha ao localizar o botão Retornar.');
+            if (!leaving && !signal.aborted) log('Falha ao localizar o botão Retornar.');
         });
+    }
+
+    // As abas Detalhes e Movimentação substituem o conteúdo da área, inclusive o botão do script.
+    function watchDetailsArea() {
+        const area = document.getElementById(DETAILS_AREA_ID);
+        if (!area) return;
+        new MutationObserver(() => {
+            if (!leaving && !document.getElementById(BUTTON_ID)) installDetailsButton();
+        }).observe(area, { childList: true });
     }
 
     function init() {
@@ -788,6 +809,7 @@
             for (const frame of document.querySelectorAll('iframe')) installConfirmationShortcut(frame);
             const state = takeState('individualize');
             installDetailsButton();
+            watchDetailsArea();
             // Somente comunicações abertas pelo fluxo do script.
             if (state && state.target === location.href) runIndividualization(individualize);
         }
